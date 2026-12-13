@@ -88,7 +88,7 @@ def inspect_payload(path, public=False):
     return {**totals, 'findings': findings}
 
 
-def audit(path, aapt2, public=False, app_id='com.goydevv.horizon'):
+def audit(path, aapt2, public=False, app_id='com.nyxraa.luminyx.launcher'):
     report = inspect_payload(path, public)
     badging = subprocess.check_output([str(aapt2), 'dump', 'badging', str(path)], text=True)
     if f"package: name='{app_id}'" not in badging:
@@ -112,7 +112,7 @@ def main():
     parser.add_argument('--aapt2', required=True, type=Path)
     parser.add_argument('--report', type=Path)
     parser.add_argument('--public', action='store_true')
-    parser.add_argument('--app-id', choices=['com.goydevv.horizon', 'com.goydevv.horizon.dev', 'dev.horizon.android', 'dev.horizon.android.dev'], default='com.goydevv.horizon')
+    parser.add_argument('--app-id', choices=['com.nyxraa.luminyx.launcher', 'com.goydevv.horizon', 'com.goydevv.horizon.dev', 'dev.horizon.android', 'dev.horizon.android.dev'], default='com.nyxraa.luminyx.launcher')
     args = parser.parse_args()
     report = audit(args.apk, args.aapt2, args.public, args.app_id)
     if args.report:

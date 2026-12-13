@@ -33,7 +33,7 @@ concurrency:
 jobs:
   build:
     # Never expose a signing secret to pull requests or arbitrary dispatch refs.
-    if: github.ref == 'refs/heads/android' || github.ref == 'refs/heads/controls-overhaul-zip'
+    if: github.ref == 'refs/heads/luminyx' || github.ref == 'refs/heads/android' || github.ref == 'refs/heads/controls-overhaul-zip'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -49,6 +49,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
+      - name: Keep the LumiNyx signing key between builds
+        if: github.ref == 'refs/heads/luminyx'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .local/signing
+          key: luminyx-signing-key-v1
       - name: Restore the CI signing identity
         env:
           DEV_KEYSTORE: ${{ secrets.ANDROID_DEV_KEYSTORE_BASE64 }}
@@ -70,6 +76,14 @@ jobs:
               value = release
               password = os.environ['RELEASE_KEYSTORE_PASSWORD']
               alias = os.environ['RELEASE_KEY_ALIAS']
+          elif os.environ['GITHUB_REF'] == 'refs/heads/luminyx':
+              import subprocess
+              key = Path('.local/signing/luminyx.keystore')
+              if not key.exists():
+                  key.parent.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(['keytool', '-genkeypair', '-keystore', str(key), '-storepass', 'android', '-keypass', 'android',
+                                  '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '10000', '-dname', 'CN=LumiNyx Launcher'], check=True)
+              value, password, alias = base64.b64encode(key.read_bytes()).decode(), 'android', 'androiddebugkey'
           else:
               raise SystemExit('Set ANDROID_KEYSTORE_BASE64 (or ANDROID_DEV_KEYSTORE_BASE64); see docs/android-dev-builds.md')
           path = Path('.local/android/ci.keystore')
@@ -143,14 +157,14 @@ jobs:
           out = Path('dist')
           out.mkdir()
           sha, abi = os.environ['GITHUB_SHA'], os.environ['ABI']
-          name = f'Horizon-Android-dev.{os.environ["GITHUB_RUN_NUMBER"]}.{sha[:12]}-{abi}.apk'
+          name = f'LumiNyx-Launcher-dev.{os.environ["GITHUB_RUN_NUMBER"]}.{sha[:12]}-{abi}.apk'
           apk = out / name
           shutil.copyfile(Path('.local/android/apk') / abi / 'horizon-android-public.apk', apk)
           (out / 'SHA256SUMS.txt').write_text(f'{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}\n')
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'package': 'dev.horizon.android.dev', 'experimental': True,
+              'package': 'com.nyxraa.luminyx.launcher', 'experimental': True,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write(f'### Dev APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; experimental build.\n\n'
@@ -159,7 +173,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: horizon-dev-${{ github.run_number }}-${{ matrix.abi }}
+          name: LumiNyx-Launcher-${{ github.run_number }}-${{ matrix.abi }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

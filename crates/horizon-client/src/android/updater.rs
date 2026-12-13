@@ -10,7 +10,9 @@ use std::{
 };
 
 pub const CURRENT_VERSION: &str = "1.0.2";
-pub const REPO: &str = "GoyDevv/Horizon-Android";
+pub const REPO: &str = "nyxraa22l-prog/Horizon-Android";
+/// Off until LumiNyx Launcher publishes its own releases.
+const UPDATE_CHECK_ENABLED: bool = false;
 const MAX_HTTP_ATTEMPTS: u32 = 3;
 const APK_ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 
@@ -291,6 +293,9 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
 
 /// Initiates an update check on a background worker thread.
 pub fn check_in_background() {
+    if !UPDATE_CHECK_ENABLED {
+        return;
+    }
     if CHECKING.swap(true, Ordering::SeqCst) {
         return;
     }

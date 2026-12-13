@@ -1,3 +1,5 @@
+> **LumiNyx Launcher** is an unofficial modification of [Horizon Android](https://github.com/GoyDevv/Horizon-Android) by GoyDevv and its contributors, under the MIT license. Not affiliated with Mojang or Microsoft.
+
 <p align="center">
   <img src="packaging/android/res/drawable-nodpi/launcher_icon.png" width="128" height="128" alt="Horizon Android Icon" />
 </p>
@@ -63,7 +65,7 @@ A high-performance native Android port of **Horizon**, rewriting Minecraft: Java
 - **Cave & Entity Culling**: Aggressive GPU-driven occlusion culling to sustain smooth frame pacing in complex scenes.
 
 ### 📦 Content & File Management
-- **SAF Document Provider**: Direct read & write access for third-party file managers (`content://com.goydevv.horizon.documents`).
+- **SAF Document Provider**: Direct read & write access for third-party file managers (`content://com.nyxraa.luminyx.launcher.documents`).
 - **One-Tap Folder Import**: Import custom worlds, resource packs, and shader packs directly from phone storage.
 - **Zip Folder Export**: Compress and export any folder directly through Android's system share/file picker.
 - **Sandboxed Modding**: Support for native Horizon `.hmod` sandboxed content packages.
