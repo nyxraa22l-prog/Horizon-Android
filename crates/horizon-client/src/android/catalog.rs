@@ -104,6 +104,8 @@ pub struct Config {
     #[serde(default)]
     pub max_fps_unlocked_v3: bool,
     #[serde(default)]
+    pub luminyx_theme_v1: bool,
+    #[serde(default)]
     pub theme: horizon_client::ui_theme::LauncherThemeConfig,
 }
 
@@ -145,6 +147,7 @@ impl Default for Config {
             preset_edit_mode: String::new(),
             max_fps_unlocked_v2: true,
             max_fps_unlocked_v3: true,
+            luminyx_theme_v1: true,
             theme: horizon_client::ui_theme::LauncherThemeConfig::default(),
         }
     }
@@ -220,9 +223,23 @@ impl Config {
                 config.device.display_hz = 120;
             }
             if config.theme.preset == horizon_client::ui_theme::ThemePreset::ObsidianViolet {
-                config.theme.apply_preset(horizon_client::ui_theme::ThemePreset::EmeraldForest);
+                config.theme.apply_preset(horizon_client::ui_theme::ThemePreset::LumiNyx);
             }
             config.apply_experimental_to_game(home);
+            let _ = config.save(home);
+        }
+        // Move installs that still use an old default look to the LumiNyx theme, once.
+        if !config.luminyx_theme_v1 {
+            use horizon_client::ui_theme::{BackgroundMode, ThemePreset};
+            config.luminyx_theme_v1 = true;
+            if matches!(
+                config.theme.preset,
+                ThemePreset::EmeraldForest | ThemePreset::ObsidianViolet
+            ) && config.theme.background_mode != BackgroundMode::Custom
+            {
+                config.theme.apply_preset(ThemePreset::LumiNyx);
+                config.theme.background_mode = BackgroundMode::Gradient;
+            }
             let _ = config.save(home);
         }
         config.name = truncate_player_name(&config.name);

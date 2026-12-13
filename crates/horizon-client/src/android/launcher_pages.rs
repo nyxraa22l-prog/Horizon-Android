@@ -425,6 +425,8 @@ pub(super) enum Action {
     SelectGradStartSwatch(u32),
     SelectGradEndSwatch(u32),
     ResetTheme,
+    StepBgBlur(i8),
+    StepBgDim(i8),
     // Intro & Installed / File Manager actions
     SkipIntro,
     SetInstalledSubTab(crate::catalog::InstalledSubTab),
@@ -1251,7 +1253,8 @@ impl Launcher {
         if r.suspended {
             return Ok(());
         }
-        custom_background_poll(&self.home);
+        custom_background_poll(&self.home, self.catalog.config.theme.custom_blur);
+        horizon_client::ui_theme::set_custom_background_dim(self.catalog.config.theme.custom_dim);
         self.targets.clear();
         SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
         self.list_targets.clear();
@@ -1290,7 +1293,9 @@ impl Launcher {
         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
 
         // ---- Top Header Bar (brand lockup ... account pill) ----
-        ui.horizon_logo(18.0, 12.0, 28.0);
+        if !luminyx_logo(&mut ui, 16.0, 10.0, 32.0) {
+            ui.horizon_logo(18.0, 12.0, 28.0);
+        }
         let account_name = self
             .login
             .profile
@@ -1331,8 +1336,8 @@ impl Launcher {
         self.targets.push((eq_btn_rect, Action::OpenControlEditor));
 
         let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "Horizon");
-        let version_line = format!("Android {}", crate::backend::VERSION);
+        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "LumiNyx");
+        let version_line = format!("Launcher {}", crate::backend::VERSION);
         let fitted_version = ui.fit_text(Face::Regular, 11.0, &version_line, brand_w);
         ui.text(
             Face::Regular,
@@ -1377,25 +1382,16 @@ impl Launcher {
         self.targets
             .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
 
-        // ---- Left Obsidian Minecraft NavigationRail + Active Emerald Indicator ----
-        let sidebar_w = if w < 440.0 {
-            112.0
-        } else if w < 560.0 {
-            140.0
-        } else {
-            188.0
-        };
-        let rail_h = (h - 66.0).max(40.0);
-        ui.m3_tonal_card(6.0, 56.0, sidebar_w - 8.0, rail_h, 10.0, false);
-        ui.stroke_rounded(6.0, 56.0, sidebar_w - 8.0, rail_h, 10.0, 2.0, my3_border());
-        let nav_start_y = 62.0;
-        let nav_step = ((h - nav_start_y - 12.0) / Page::ALL.len() as f32).clamp(32.0, 48.0);
-        let nav_h = (nav_step - 4.0).clamp(28.0, 44.0);
+        // ---- Bottom navigation bar + spring active indicator ----
+        let nav_bar_h = 46.0;
+        let nav_bar_y = h - nav_bar_h - 6.0;
+        let nav_step = (w - 24.0) / Page::ALL.len() as f32;
+        let nav_w = (nav_step - 4.0).max(24.0);
         let selected_idx = Page::ALL
             .iter()
             .position(|p| *p == self.catalog.page)
             .unwrap_or(0);
-        let target_nav_y = nav_start_y + selected_idx as f32 * nav_step;
+        let target_nav_x = 12.0 + selected_idx as f32 * nav_step + 2.0;
         let has_any_modal = self.catalog.project_modal.is_some()
             || self.catalog.fm_modal.is_some()
             || self.chooser.is_some()
@@ -1404,83 +1400,69 @@ impl Launcher {
         self.anim.step(
             self.catalog.page,
             self.catalog.settings_category,
-            target_nav_y,
+            target_nav_x,
             has_any_modal,
             self.catalog.sections,
         );
-
-        // Jetpack Compose NavigationRailItem stadium active indicator (secondaryContainer fill, no harsh wireframe border)
+        ui.rounded(8.0, nav_bar_y, w - 16.0, nav_bar_h, 23.0, my3_surface());
+        ui.stroke_rounded(8.0, nav_bar_y, w - 16.0, nav_bar_h, 23.0, 1.5, my3_border());
         let vel_stretch = (self.anim.nav_pill_vel.abs() * 0.012).clamp(0.0, 4.5);
-        let pill_draw_y = self.anim.nav_pill_y - vel_stretch * 0.5;
-        let pill_draw_h = nav_h + vel_stretch;
-        let pill_rad = horizon_client::ui_theme::motion::morph_radius(
-            pill_draw_h * 0.5,
-            pill_draw_h * 0.42,
-            pill_draw_h * 0.36,
-            (vel_stretch / 4.5).clamp(0.0, 1.0),
-            0.0,
-        );
-        let nav_pill_r = pill_rad.min(8.0);
+        // `nav_pill_y` holds the indicator's position along the bar.
+        let pill_x_pos = self.anim.nav_pill_y - vel_stretch * 0.5;
         ui.rounded(
-            12.0,
-            pill_draw_y,
-            sidebar_w - 24.0,
-            pill_draw_h,
-            nav_pill_r,
+            pill_x_pos,
+            nav_bar_y + 4.0,
+            nav_w + vel_stretch,
+            nav_bar_h - 8.0,
+            19.0,
             my3_nav_active(),
         );
         ui.stroke_rounded(
-            12.0,
-            pill_draw_y,
-            sidebar_w - 24.0,
-            pill_draw_h,
-            nav_pill_r,
-            2.0,
-            my3_accent(),
-        );
-        ui.rounded(
-            12.0,
-            pill_draw_y + 6.0,
-            3.5,
-            (pill_draw_h - 12.0).max(10.0),
+            pill_x_pos,
+            nav_bar_y + 4.0,
+            nav_w + vel_stretch,
+            nav_bar_h - 8.0,
+            19.0,
             1.5,
             my3_accent(),
         );
-
         for (i, page) in Page::ALL.iter().enumerate() {
-            let nx = 10.0;
-            let ny = nav_start_y + i as f32 * nav_step;
-            let nw = sidebar_w - 20.0;
+            let nx = 12.0 + i as f32 * nav_step + 2.0;
             let selected = *page == self.catalog.page;
             let ic_col = if selected { my3_accent() } else { my3_muted() };
             let fg = if selected { my3_text() } else { my3_muted() };
             ui.icon(
                 page_icon(*page),
-                nx + 16.0,
-                ny + (nav_h - 17.0) * 0.5,
-                17.0,
+                nx + (nav_w - 15.0) * 0.5,
+                nav_bar_y + 8.0,
+                15.0,
                 ic_col,
             );
             let face = if selected { Face::SemiBold } else { Face::Medium };
-            let label = ui.fit_text(face, 13.5, page.name(), nw - 44.0);
+            let label = ui.fit_text(face, 10.5, page.name(), nav_w - 4.0);
+            let label_w = ui.measure(face, 10.5, &label);
             ui.text(
                 face,
-                13.5,
-                nx + 41.0,
-                ny + (nav_h - 19.0) * 0.5,
+                10.5,
+                nx + (nav_w - label_w) * 0.5,
+                nav_bar_y + 25.0,
                 fg,
                 &label,
             );
             self.targets
-                .push(([nx, ny, nw, nav_h], Action::Page(*page)));
+                .push(([nx, nav_bar_y, nav_w, nav_bar_h], Action::Page(*page)));
         }
 
-        // ---- Main Content Area (responsive padding for narrow portrait, phone & tablet) ----
+        // ---- Main Content Area above the navigation bar ----
         let content_gap = if w < 440.0 { 12.0 } else { 24.0 };
-        let content_x = sidebar_w + content_gap;
-        let content_w = (w - content_x - content_gap).max(160.0);
+        let content_x = content_gap;
+        let content_w = (w - content_gap * 2.0).max(160.0);
         let compact = content_w < 430.0;
         let page = self.catalog.page;
+        // Pages lay themselves out in the space above the bar; modals use the whole screen.
+        let full_h = h;
+        let h = nav_bar_y - 2.0;
+        ui.h = h;
         let slide_y = self.anim.page_slide * 0.35;
         ui.set_stagger_transition(self.anim.page_fade, content_x, 52.0);
 
@@ -1614,129 +1596,45 @@ impl Launcher {
                 let touch_cfg = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
                 );
-                let card_y = 58.0 + slide_y;
-                let bottom_reserve = if self.error.is_some() || !self.catalog.status.is_empty() {
-                    46.0
+                // Centered home: logo, name, play button, configuration chips.
+                let top = 58.0 + slide_y;
+                let status_room = if self.error.is_some() || !self.catalog.status.is_empty() {
+                    40.0
                 } else {
-                    16.0
+                    4.0
                 };
-                let short_h = h < 390.0;
-                let narrow_play = content_w < 360.0;
-                let v_gap = if short_h { 8.0 } else { 10.0 };
-                let total_avail_h = (h - card_y - bottom_reserve).clamp(220.0, 560.0);
-                let notice_h = if narrow_play {
-                    88.0
-                } else if compact {
-                    52.0
-                } else {
-                    50.0
-                };
-                let hero_h = if narrow_play {
-                    152.0
-                } else {
-                    ((total_avail_h - notice_h - v_gap) * 0.44).clamp(96.0, 140.0)
-                };
-                let notice_y = card_y + hero_h + v_gap;
-                let bento_y = notice_y + notice_h + v_gap;
-                let bento_h = (total_avail_h - hero_h - notice_h - v_gap * 2.0).max(94.0);
-
-                // Mandatory Archive & Migration Notice: Horizon Android -> Diamond Launcher + Discord CTA
-                ui.rounded(content_x, notice_y, content_w, notice_h, 8.0, mc_diamond_soft());
-                ui.stroke_rounded(content_x, notice_y, content_w, notice_h, 8.0, 2.0, mc_diamond_accent());
-                let (disc_r, text_w) = if narrow_play {
-                    (
-                        [content_x + 12.0, notice_y + 42.0, (content_w - 24.0).max(96.0), 38.0],
-                        (content_w - 24.0).max(80.0),
-                    )
-                } else {
-                    let disc_w = (content_w * 0.30).clamp(112.0, 140.0);
-                    (
-                        [
-                            content_x + content_w - disc_w - 8.0,
-                            notice_y + 5.0,
-                            disc_w,
-                            notice_h - 10.0,
-                        ],
-                        (content_w - disc_w - 28.0).max(80.0),
-                    )
-                };
-                ui.text_clipped(
-                    Face::SemiBold,
-                    if compact { 11.2 } else { 12.2 },
-                    content_x + 12.0,
-                    notice_y + 6.0,
-                    text_w,
-                    mc_diamond_accent(),
-                    "ARCHIVING SOON • MOVING TO DIAMOND LAUNCHER",
-                );
-                ui.text_clipped(
+                let avail = (h - top - status_room).max(150.0);
+                let logo = (avail - 134.0).clamp(36.0, 72.0);
+                let block_h = logo + 134.0;
+                let mut cy = top + ((avail - block_h) * 0.5).max(0.0);
+                let center_x = content_x + content_w * 0.5;
+                if !luminyx_logo(&mut ui, center_x - logo * 0.5, cy, logo) {
+                    ui.horizon_logo(center_x - logo * 0.5, cy, logo);
+                }
+                cy += logo + 4.0;
+                let title = "LumiNyx Launcher";
+                let title_w = ui.measure(Face::SemiBold, 20.5, title);
+                ui.text(Face::SemiBold, 20.5, center_x - title_w * 0.5, cy, my3_text(), title);
+                cy += 28.0;
+                let sub = ui.fit_text(
                     Face::Regular,
-                    if compact { 10.8 } else { 11.4 },
-                    content_x + 12.0,
-                    notice_y + 23.0,
-                    text_w,
-                    my3_text(),
-                    "Horizon Android will soon be archived and replaced by Diamond Launcher.",
-                );
-                ui.rounded(disc_r[0], disc_r[1], disc_r[2], disc_r[3], 6.0, my3_accent());
-                ui.stroke_rounded(
-                    disc_r[0],
-                    disc_r[1],
-                    disc_r[2],
-                    disc_r[3],
-                    6.0,
-                    2.0,
-                    color::with_alpha(my3_text(), 0.25),
-                );
-                ui.centered_fit(
-                    Face::SemiBold,
                     12.0,
-                    disc_r,
-                    my3_on_accent(),
-                    "Join Discord",
+                    &format!(
+                        "Minecraft 26.3 • Profile {} • {}",
+                        self.catalog.config.profile + 1,
+                        self.catalog.config.renderer.label()
+                    ),
+                    content_w,
                 );
-                self.targets.push((disc_r, Action::Discord));
+                let sub_w = ui.measure(Face::Regular, 12.0, &sub);
+                ui.text(Face::Regular, 12.0, center_x - sub_w * 0.5, cy, my3_muted(), &sub);
+                cy += 22.0;
 
-                // 1. Obsidian Minecraft Hero Banner Card with crisp 2px pixel frame & Split Button CTA
-                ui.m3_tonal_card(content_x, card_y, content_w, hero_h, 18.0, true);
-                ui.stroke_rounded(content_x, card_y, content_w, hero_h, 18.0, 2.0, my3_border());
-                ui.rounded(
-                    content_x + 16.0,
-                    card_y + 14.0,
-                    46.0,
-                    46.0,
-                    14.0,
-                    my3_accent_soft(),
-                );
-                ui.icon(
-                    Icon::HorizonLogo,
-                    content_x + 28.0,
-                    card_y + 26.0,
-                    22.0,
-                    my3_accent(),
-                );
-
-                // Primary Play Split Button integrated inside Hero Banner Card (stacked cleanly on narrow portrait)
                 let is_launching = self.launching || self.session_worker.is_some();
-                let split_total_w = if narrow_play {
-                    (content_w - 32.0).max(120.0)
-                } else if compact {
-                    (content_w * 0.48).clamp(168.0, 240.0)
-                } else {
-                    (content_w * 0.44).clamp(248.0, 316.0)
-                };
-                let split_x = if narrow_play {
-                    content_x + 16.0
-                } else {
-                    content_x + content_w - split_total_w - 16.0
-                };
-                let split_y = if narrow_play {
-                    card_y + 68.0
-                } else {
-                    card_y + 14.0
-                };
+                let split_total_w = (content_w * 0.5).clamp(240.0, 320.0).min(content_w);
+                let split_x = center_x - split_total_w * 0.5;
+                let split_y = cy;
                 let split_h = 44.0;
-
                 if is_launching && installed {
                     ui.rounded(split_x, split_y, split_total_w, split_h, 12.0, my3_accent_soft());
                     ui.stroke_rounded(split_x, split_y, split_total_w, split_h, 12.0, 1.5, my3_accent());
@@ -1785,52 +1683,8 @@ impl Launcher {
                     self.targets.push((trail_r, Action::Profile));
                 }
 
-                let hero_text_max = if narrow_play {
-                    (content_w - 88.0).max(80.0)
-                } else {
-                    (split_x - (content_x + 74.0) - 12.0).max(96.0)
-                };
-                let hero_title = ui.fit_text(
-                    Face::SemiBold,
-                    20.5,
-                    if installed {
-                        "Ready to play"
-                    } else if compact {
-                        "Your Java worlds"
-                    } else {
-                        "Your Java worlds, on Android"
-                    },
-                    hero_text_max,
-                );
-                ui.text(
-                    Face::SemiBold,
-                    20.5,
-                    content_x + 74.0,
-                    card_y + 12.0,
-                    my3_text(),
-                    &hero_title,
-                );
-                let hero_sub = ui.fit_text(
-                    Face::Regular,
-                    12.5,
-                    &format!(
-                        "Minecraft 26.3 • Profile {} • {}",
-                        self.catalog.config.profile + 1,
-                        self.catalog.config.renderer.label()
-                    ),
-                    hero_text_max,
-                );
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    content_x + 74.0,
-                    card_y + 38.0,
-                    my3_muted(),
-                    &hero_sub,
-                );
+                cy += split_h + 10.0;
 
-                // Interactive Active Configuration Chips (Renderer Mode, FPS Mode, Control System)
-                let chip_y = card_y + hero_h - 36.0;
                 let renderer_tag = format!("Renderer: {}", self.catalog.config.renderer.label());
                 let fps_tag = if self.catalog.config.battery_perf_mode {
                     "FPS: 60 Hz Battery".to_owned()
@@ -1844,8 +1698,7 @@ impl Launcher {
                     touch_cfg.control_style.label(),
                     touch_cfg.preset_name
                 );
-                let mut chip_x = content_x + 16.0;
-                for (lbl, act, hi, ic) in [
+                let chips = [
                     (renderer_tag.as_str(), Action::Renderer, true, Icon::Monitor),
                     (
                         fps_tag.as_str(),
@@ -1859,205 +1712,18 @@ impl Launcher {
                         false,
                         Icon::Gamepad,
                     ),
-                ] {
-                    let cw_chip = (ui.measure(Face::SemiBold, 11.2, lbl) + 36.0)
-                        .clamp(96.0, (content_w - 32.0) * 0.46);
-                    if chip_x + cw_chip > content_x + content_w - 12.0 {
-                        break;
-                    }
-                    let cr = [chip_x, chip_y, cw_chip, 28.0];
+                ];
+                let max_chip = ((content_w - 16.0) / 3.0).max(60.0);
+                let mut widths = [0.0_f32; 3];
+                for (i, (lbl, ..)) in chips.iter().enumerate() {
+                    widths[i] = (ui.measure(Face::SemiBold, 11.2, lbl) + 36.0).min(max_chip);
+                }
+                let mut chip_x = center_x - (widths.iter().sum::<f32>() + 16.0) * 0.5;
+                for (i, (lbl, act, hi, ic)) in chips.into_iter().enumerate() {
+                    let cr = [chip_x, cy, widths[i], 28.0];
                     self.targets.push((cr, act));
                     ui.m3_filter_chip(cr, lbl, hi, Some(ic));
-                    chip_x += cw_chip + 8.0;
-                }
-
-                // 2. Jetpack Compose Material You 2-Column Bento Grid:
-                //    Left Bento Card: What's New in 26.3 + integrated Discord & GitHub tonal pills
-                //    Right Bento Card: Mod Loader & Compiler Engine live status + quick actions
-                let bento_gap = 10.0;
-                let has_two_cols = content_w >= 460.0;
-                let left_w = if has_two_cols {
-                    ((content_w - bento_gap) * 0.58).floor()
-                } else {
-                    content_w
-                };
-                let right_w = if has_two_cols {
-                    content_w - left_w - bento_gap
-                } else {
-                    0.0
-                };
-
-                ui.m3_tonal_card(content_x, bento_y, left_w, bento_h, 10.0, false);
-                ui.stroke_rounded(content_x, bento_y, left_w, bento_h, 10.0, 2.0, my3_border());
-                let ver_header = if let Some(ref info) = self.catalog.update_info {
-                    format!(
-                        "CHANGELOG — MINECRAFT 26.3 • HORIZON ANDROID v{} (DOWNLOADED)",
-                        info.version
-                    )
-                } else if installed {
-                    format!(
-                        "CHANGELOG — MINECRAFT 26.3 • HORIZON ANDROID v{} (DOWNLOADED)",
-                        crate::updater::CURRENT_VERSION
-                    )
-                } else {
-                    "RELEASE HIGHLIGHTS — MINECRAFT 26.3 • HORIZON ANDROID".to_owned()
-                };
-                let fit_vh = ui.fit_text(Face::SemiBold, 10.8, &ver_header, left_w - 28.0);
-                ui.text(
-                    Face::SemiBold,
-                    10.8,
-                    content_x + 14.0,
-                    bento_y + 10.0,
-                    my3_accent(),
-                    &fit_vh,
-                );
-
-                let changelog_lines: Vec<String> = if let Some(ref info) = self.catalog.update_info
-                    && !info.changelog.trim().is_empty()
-                {
-                    info.changelog
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .take(3)
-                        .map(|l| {
-                            if l.starts_with('•') || l.starts_with('-') || l.starts_with('*') {
-                                format!("• {}", l.trim_start_matches(['•', '-', '*', ' ']))
-                            } else {
-                                format!("• {l}")
-                            }
-                        })
-                        .collect()
-                } else if installed {
-                    vec![
-                        "• Uncapped Max FPS (260 FPS) with Vulkan non-blocking swapchain & 120Hz+ display".into(),
-                        "• Native horizon-port-pack compiler (.jar -> .hmod) & Modrinth auto-port".into(),
-                        "• Crisp Minecraft pixel typography, obsidian & emerald UI & GoyControl snap-grid".into(),
-                    ]
-                } else {
-                    vec![
-                        "• Downloads official Minecraft 26.3 assets directly from Mojang with 6-step verification".into(),
-                        "• Hardware Vulkan GPU batching, Vulkan compatibility & experimental OpenGL ES rendering".into(),
-                        "• Full MCPE & GoyControl touch studio with file manager import/export & Microsoft sign-in".into(),
-                    ]
-                };
-                let max_lines = ((bento_h - 64.0) / 18.0).floor().clamp(1.0, 3.0) as usize;
-                for (index, line) in changelog_lines.iter().take(max_lines).enumerate() {
-                    let fitted =
-                        ui.fit_text(Face::Regular, 11.8, line, (left_w - 28.0).max(80.0));
-                    ui.text(
-                        Face::Regular,
-                        11.8,
-                        content_x + 14.0,
-                        bento_y + 29.0 + index as f32 * 18.0,
-                        my3_text(),
-                        &fitted,
-                    );
-                }
-
-                // Single integrated Community Tonal Pill Row inside Left Bento Card (no duplicate Discord!)
-                let comm_y = bento_y + bento_h - 42.0;
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [content_x + 14.0, comm_y, 98.0, 34.0],
-                    "Discord",
-                    Action::Discord,
-                    false,
-                );
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [content_x + 118.0, comm_y, 98.0, 34.0],
-                    "GitHub",
-                    Action::Repository,
-                    false,
-                );
-
-                // Right Bento Card: Mod Loader & Native Compiler Telemetry
-                if has_two_cols && right_w > 140.0 {
-                    let rx = content_x + left_w + bento_gap;
-                    ui.m3_tonal_card(rx, bento_y, right_w, bento_h, 10.0, false);
-                    ui.stroke_rounded(rx, bento_y, right_w, bento_h, 10.0, 2.0, my3_border());
-                    ui.rounded(rx + 14.0, bento_y + 10.0, 28.0, 28.0, 8.0, my3_accent_soft());
-                    ui.icon(Icon::Terminal, rx + 20.0, bento_y + 16.0, 16.0, my3_accent());
-                    let rt_hdr = ui.fit_text(
-                        Face::SemiBold,
-                        12.5,
-                        "Horizon Mod Engine",
-                        right_w - 54.0,
-                    );
-                    ui.text(Face::SemiBold, 12.5, rx + 48.0, bento_y + 10.0, my3_text(), &rt_hdr);
-                    let rt_sub = ui.fit_text(
-                        Face::Regular,
-                        10.5,
-                        "Official Horizon Mods • In-Process Engine",
-                        right_w - 54.0,
-                    );
-                    ui.text(Face::Regular, 10.5, rx + 48.0, bento_y + 25.0, my3_accent(), &rt_sub);
-
-                    let active_mods = self
-                        .catalog
-                        .local
-                        .iter()
-                        .filter(|i| {
-                            i.kind == horizon_client::content_files::Kind::Mods && i.enabled
-                        })
-                        .count()
-                        + self.catalog.bundled_enabled.len();
-                    let active_shaders = self
-                        .catalog
-                        .local
-                        .iter()
-                        .filter(|i| {
-                            i.kind == horizon_client::content_files::Kind::Shaders && i.enabled
-                        })
-                        .count();
-                    let stat1 = ui.fit_text(
-                        Face::Medium,
-                        11.2,
-                        &format!("• Active Profile Mods: {active_mods} enabled (.hmod)"),
-                        right_w - 28.0,
-                    );
-                    let stat2 = ui.fit_text(
-                        Face::Medium,
-                        11.2,
-                        &format!(
-                            "• Shaders: {} active • 60 Built-in Mods Ready",
-                            active_shaders
-                        ),
-                        right_w - 28.0,
-                    );
-                    ui.text(Face::Medium, 11.2, rx + 14.0, bento_y + 45.0, my3_text(), &stat1);
-                    if bento_h >= 118.0 {
-                        ui.text(
-                            Face::Medium,
-                            11.2,
-                            rx + 14.0,
-                            bento_y + 63.0,
-                            my3_muted(),
-                            &stat2,
-                        );
-                    }
-
-                    let act_y = bento_y + bento_h - 42.0;
-                    let act_w = ((right_w - 34.0) * 0.5).max(58.0);
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [rx + 14.0, act_y, act_w, 34.0],
-                        "Installed Mods",
-                        Action::Page(Page::Installed),
-                        true,
-                    );
-                    button(
-                        &mut ui,
-                        &mut self.targets,
-                        [rx + 20.0 + act_w, act_y, act_w, 34.0],
-                        "Browse Mods",
-                        Action::Page(Page::Mods),
-                        false,
-                    );
+                    chip_x += widths[i] + 8.0;
                 }
             }
         } else if page == Page::Skins {
@@ -2562,7 +2228,7 @@ impl Launcher {
             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
             if !status.is_empty() && !page.is_catalog() {
                 let max_snack_w = if show_corner_links {
-                    (content_w - 224.0).max(120.0)
+                    (content_w - 110.0).max(120.0)
                 } else {
                     content_w.max(160.0)
                 };
@@ -2576,6 +2242,15 @@ impl Launcher {
                 );
             }
             if show_corner_links {
+                if status.is_empty() {
+                    let credit = ui.fit_text(
+                        Face::Regular,
+                        11.0,
+                        "Tentang: berbasis Horizon Android oleh GoyDevv",
+                        (content_w - 110.0).max(80.0),
+                    );
+                    ui.text(Face::Regular, 11.0, content_x, h - 32.0, my3_muted(), &credit);
+                }
                 button(
                     &mut ui,
                     &mut self.targets,
@@ -2584,18 +2259,12 @@ impl Launcher {
                     Action::Repository,
                     false,
                 );
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [w - 222.0, h - 38.0, 96.0, 28.0],
-                    "Discord",
-                    Action::Discord,
-                    false,
-                );
             }
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
+        let h = full_h;
+        ui.h = full_h;
         // Material You 3 Project Detail Modal (Versions, Modrinth Description, Gallery Screenshots)
         if self.catalog.project_modal.is_some() {
             self.draw_project_modal(&mut ui, w, h);
@@ -5610,9 +5279,11 @@ impl Launcher {
                 let theme_cfg = self.catalog.config.theme.clone();
                 let resolved = theme_cfg.resolve();
                 let total_h = if theme_cfg.background_mode == BackgroundMode::Gradient {
-                    740.0
+                    802.0
+                } else if theme_cfg.background_mode == BackgroundMode::Custom {
+                    742.0
                 } else {
-                    630.0
+                    692.0
                 };
                 let extra_ime = if ime_top_dp.is_some() { 200.0 } else { 0.0 };
                 let max_scroll = (total_h + extra_ime - (list_bottom - list_top)).max(0.0);
@@ -5785,7 +5456,7 @@ impl Launcher {
                             theme_cfg.background_mode == BackgroundMode::Nightly,
                         ),
                         (
-                            "Custom GIF",
+                            "Foto / GIF",
                             BackgroundMode::Custom,
                             theme_cfg.background_mode == BackgroundMode::Custom,
                         ),
@@ -5807,6 +5478,29 @@ impl Launcher {
                     }
                 }
                 cy += 50.0;
+                if theme_cfg.background_mode == BackgroundMode::Custom {
+                    if cy + 44.0 >= list_top && cy <= list_bottom {
+                        let cell = (content_w - 18.0) / 4.0;
+                        let blur_label = format!("Blur {} -", theme_cfg.custom_blur);
+                        let blur_up = format!("Blur {} +", theme_cfg.custom_blur);
+                        let dim_label = format!("Gelap {}% -", theme_cfg.custom_dim);
+                        let dim_up = format!("Gelap {}% +", theme_cfg.custom_dim);
+                        for (i, (lbl, act)) in [
+                            (blur_label.as_str(), Action::StepBgBlur(-1)),
+                            (blur_up.as_str(), Action::StepBgBlur(1)),
+                            (dim_label.as_str(), Action::StepBgDim(-1)),
+                            (dim_up.as_str(), Action::StepBgDim(1)),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let r = [content_x + i as f32 * (cell + 6.0), cy, cell, 38.0];
+                            button(ui, &mut self.targets, r, lbl, act, false);
+                            self.list_targets.push((r, act));
+                        }
+                    }
+                    cy += 50.0;
+                }
 
                 // 3. Preset Themes Grid (8 Presets: 2 rows x 4 columns on wide, or 4 rows x 2 columns on compact)
                 ui.text(
@@ -8178,7 +7872,7 @@ impl Launcher {
                     && appearance == horizon_client::ui_theme::ThemeAppearance::Dark
                 {
                     self.catalog.config.theme.preset =
-                        horizon_client::ui_theme::ThemePreset::EmeraldForest;
+                        horizon_client::ui_theme::ThemePreset::LumiNyx;
                 }
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
@@ -8202,7 +7896,7 @@ impl Launcher {
                     match crate::documents::begin_into_dir(self.home.join("backgrounds")) {
                         Ok(()) => {
                             self.catalog.status =
-                                "Choose a GIF for your custom background (photos are ignored)."
+                                "Pilih foto (PNG/JPG) atau GIF untuk background."
                                     .into();
                         }
                         Err(error) => self.catalog.status = error,
@@ -8287,13 +7981,24 @@ impl Launcher {
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
             }
+            Some(Action::StepBgBlur(dir)) => {
+                let theme = &mut self.catalog.config.theme;
+                theme.custom_blur = (theme.custom_blur as i8 + dir).clamp(0, 4) as u8;
+                self.catalog.config.save(&self.home)?;
+            }
+            Some(Action::StepBgDim(dir)) => {
+                let theme = &mut self.catalog.config.theme;
+                theme.custom_dim = (i16::from(theme.custom_dim) + i16::from(dir) * 10)
+                    .clamp(0, 80) as u8;
+                self.catalog.config.save(&self.home)?;
+            }
             Some(Action::ResetTheme) => {
                 self.catalog.config.theme =
                     horizon_client::ui_theme::LauncherThemeConfig::default();
                 horizon_client::ui_theme::set_active_theme(self.catalog.config.theme.resolve());
                 self.anim.trigger_theme_pulse();
                 self.catalog.config.save(&self.home)?;
-                self.catalog.status = "Theme reset to Horizon default (Obsidian Violet).".into();
+                self.catalog.status = "Theme reset to LumiNyx default.".into();
             }
             Some(Action::SkipIntro) => {
                 self.anim.intro_done = true;
@@ -9003,28 +8708,31 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
     lines
 }
 
-/// Whether any `.gif` has already been imported for the Custom background.
+/// Picture types accepted as the Custom background.
+fn is_background_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            ["gif", "png", "jpg", "jpeg", "webp"]
+                .iter()
+                .any(|ext| e.eq_ignore_ascii_case(ext))
+        })
+}
+
+/// Whether a background picture has already been imported.
 fn custom_background_file_exists(home: &std::path::Path) -> bool {
     std::fs::read_dir(home.join("backgrounds"))
-        .map(|entries| {
-            entries.flatten().any(|entry| {
-                entry
-                    .path()
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("gif"))
-            })
-        })
+        .map(|entries| entries.flatten().any(|entry| is_background_file(&entry.path())))
         .unwrap_or(false)
 }
 
 /// While the Custom background is selected, watches `<home>/backgrounds` (every ~1.5 s) for
-/// the newest `.gif` and decodes it on a worker thread. Photos and videos are ignored.
-fn custom_background_poll(home: &std::path::Path) {
+/// the newest picture and decodes it on a worker thread. Videos are ignored.
+fn custom_background_poll(home: &std::path::Path, blur: u8) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime};
     static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
-    static LOADED: Mutex<Option<(std::path::PathBuf, SystemTime)>> = Mutex::new(None);
+    static LOADED: Mutex<Option<(std::path::PathBuf, SystemTime, u8)>> = Mutex::new(None);
     static LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !horizon_client::ui_theme::active_theme().is_custom || LOADING.load(Ordering::Relaxed) {
         return;
@@ -9040,11 +8748,7 @@ fn custom_background_poll(home: &std::path::Path) {
     if let Ok(entries) = std::fs::read_dir(home.join("backgrounds")) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let is_gif = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
-            if !is_gif {
+            if !is_background_file(&path) {
                 continue;
             }
             let modified = entry
@@ -9056,9 +8760,10 @@ fn custom_background_poll(home: &std::path::Path) {
             }
         }
     }
-    let Some(key) = newest else {
+    let Some((path, modified)) = newest else {
         return;
     };
+    let key = (path, modified, blur);
     if LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&key)
         && horizon_client::ui_theme::custom_background_loaded()
     {
@@ -9066,21 +8771,26 @@ fn custom_background_poll(home: &std::path::Path) {
     }
     LOADING.store(true, Ordering::Relaxed);
     std::thread::spawn(move || {
-        let (path, _) = &key;
-        match decode_custom_gif(path) {
+        let path = &key.0;
+        let is_gif = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        let decoded = if is_gif {
+            decode_custom_gif(path)
+        } else {
+            decode_custom_picture(path, key.2)
+        };
+        match decoded {
             Ok(background) => {
                 horizon_client::ui_theme::set_custom_background(Some(background));
-                // Keep only the newest GIF on disk.
+                // Keep only the newest background on disk.
                 if let Some(dir) = path.parent()
                     && let Ok(entries) = std::fs::read_dir(dir)
                 {
                     for entry in entries.flatten() {
                         let other = entry.path();
-                        let is_gif = other
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
-                        if is_gif && other != *path {
+                        if is_background_file(&other) && other != *path {
                             let _ = std::fs::remove_file(other);
                         }
                     }
@@ -9091,6 +8801,69 @@ fn custom_background_poll(home: &std::path::Path) {
         *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
         LOADING.store(false, Ordering::Relaxed);
     });
+}
+
+/// Decodes a still picture into one 128x72 colour grid (centre-cropped to 16:9), optionally
+/// blurred.
+fn decode_custom_picture(
+    path: &std::path::Path,
+    blur: u8,
+) -> std::result::Result<horizon_client::ui_theme::CustomBackground, String> {
+    use image::imageops;
+    const COLS: u32 = 128;
+    const ROWS: u32 = 72;
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if size > 20 * 1024 * 1024 {
+        return Err("Picture is larger than 20 MB".into());
+    }
+    let picture = image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let mut small = picture
+        .resize_to_fill(COLS, ROWS, imageops::FilterType::Triangle)
+        .to_rgba8();
+    if blur > 0 {
+        small = imageops::blur(&small, f32::from(blur) * 1.2);
+    }
+    let cells = small
+        .pixels()
+        .map(|pixel| {
+            let [r, g, b, a] = pixel.0;
+            if a < 128 {
+                return 0;
+            }
+            let q = |v: u8| ((v >> 4) as u32) * 17;
+            (q(r) << 16) | (q(g) << 8) | q(b)
+        })
+        .collect();
+    Ok(horizon_client::ui_theme::CustomBackground {
+        cols: COLS,
+        rows: ROWS,
+        frames: vec![cells],
+        delays_ms: vec![1000],
+    })
+}
+
+/// Draws the LumiNyx icon; `false` when it could not be drawn.
+fn luminyx_logo(ui: &mut Ui, x: f32, y: f32, size: f32) -> bool {
+    static LOGO: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let rgba = LOGO.get_or_init(|| {
+        image::load_from_memory(include_bytes!(
+            "../../../../packaging/android/res/drawable-nodpi/launcher_icon.png"
+        ))
+        .ok()
+        .map(|picture| {
+            picture
+                .resize_exact(96, 96, image::imageops::FilterType::Triangle)
+                .to_rgba8()
+                .into_raw()
+        })
+    });
+    rgba.as_ref()
+        .is_some_and(|rgba| ui.image("luminyx-logo", 96, 96, rgba, x, y, size, size))
 }
 
 /// Decodes a GIF into at most 150 frames of an 80x45 colour grid (centre-cropped to 16:9,

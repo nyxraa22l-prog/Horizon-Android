@@ -989,7 +989,13 @@ impl Cache {
         }
         // Fit project icons (<= 48x48) and wide gallery screenshots (<= 96x54) into the dedicated
         // bottom image band (`y: 320..512`) so they never overflow the atlas shelf.
-        let (max_w, max_h) = if w > h * 4 / 3 { (96u32, 54u32) } else { (48u32, 48u32) };
+        let (max_w, max_h) = if key == "luminyx-logo" {
+            (96u32, 96u32)
+        } else if w > h * 4 / 3 {
+            (96u32, 54u32)
+        } else {
+            (48u32, 48u32)
+        };
         let (tw, th, mut masked) = if w > max_w || h > max_h {
             let scale = (max_w as f32 / w as f32).min(max_h as f32 / h as f32);
             let nw = ((w as f32 * scale).round() as u32).clamp(1, max_w);
@@ -3416,7 +3422,8 @@ impl<'a> Ui<'a> {
                 start = end;
             }
         }
-        self.fill(x, y, w, h, color::hex(0x000000, 96));
+        let dim = u32::from(CUSTOM_DIM.load(std::sync::atomic::Ordering::Relaxed));
+        self.fill(x, y, w, h, color::hex(0x000000, (dim * 255 / 100).min(255) as u8));
     }
 
     /// Jetpack Compose Material 3 `ElevatedCard` / `Card(surfaceContainerLow)` with tonal elevation
@@ -3740,9 +3747,10 @@ fn wrapping_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Vec
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ThemePreset {
+    #[default]
+    LumiNyx,
     ObsidianViolet,
     CyberCyan,
-    #[default]
     EmeraldForest,
     CrimsonEmber,
     SolarGold,
@@ -3752,7 +3760,8 @@ pub enum ThemePreset {
 }
 
 impl ThemePreset {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
+        Self::LumiNyx,
         Self::ObsidianViolet,
         Self::CyberCyan,
         Self::EmeraldForest,
@@ -3765,6 +3774,7 @@ impl ThemePreset {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::LumiNyx => "LumiNyx",
             Self::ObsidianViolet => "Obsidian Violet",
             Self::CyberCyan => "Cyber Cyan",
             Self::EmeraldForest => "Emerald Forest",
@@ -3778,6 +3788,7 @@ impl ThemePreset {
 
     pub fn subtitle(self) -> &'static str {
         match self {
+            Self::LumiNyx => "Nebula cyan and violet",
             Self::ObsidianViolet => "Signature Horizon dark violet",
             Self::CyberCyan => "Deep slate with electric cyan",
             Self::EmeraldForest => "Woodland moss with emerald mint",
@@ -3794,6 +3805,9 @@ impl ThemePreset {
         match self {
             Self::ObsidianViolet | Self::Custom => (
                 0x13111C, 0x1D192B, 0x9A7BFF, 0x161129, 0x1E1638, 0x0E0C16, false,
+            ),
+            Self::LumiNyx => (
+                0x0A0E1F, 0x1B2447, 0x22D3EE, 0x241A4D, 0x14244A, 0x0A0E1F, false,
             ),
             Self::CyberCyan => (
                 0x0C131F, 0x152033, 0x38BDF8, 0x0D1B2E, 0x102942, 0x09101B, false,
@@ -3855,7 +3869,7 @@ impl BackgroundMode {
             Self::Gradient => "Multi-Stop Gradient",
             Self::Horizon => "Horizon Sunset",
             Self::Nightly => "Nightly Sky",
-            Self::Custom => "Custom GIF",
+            Self::Custom => "Foto / GIF",
         }
     }
 }
@@ -3942,23 +3956,29 @@ pub struct LauncherThemeConfig {
     pub gradient_end_hex: String,
     pub gradient_mid_pos: f32,
     pub use_three_stops: bool,
+    /// Blur of a still Custom background, 0 to 4.
+    pub custom_blur: u8,
+    /// Darkening of the Custom background, in percent.
+    pub custom_dim: u8,
 }
 
 impl Default for LauncherThemeConfig {
     fn default() -> Self {
         Self {
-            preset: ThemePreset::EmeraldForest,
+            preset: ThemePreset::LumiNyx,
             appearance: ThemeAppearance::Dark,
-            background_mode: BackgroundMode::Solid,
-            custom_bg_hex: "#0D1714".into(),
-            custom_surface_hex: "#152620".into(),
-            custom_accent_hex: "#34D399".into(),
+            background_mode: BackgroundMode::Gradient,
+            custom_bg_hex: "#0A0E1F".into(),
+            custom_surface_hex: "#1B2447".into(),
+            custom_accent_hex: "#22D3EE".into(),
             gradient_direction: GradientDirection::DiagonalDown,
-            gradient_start_hex: "#0F231C".into(),
-            gradient_mid_hex: "#163329".into(),
-            gradient_end_hex: "#0A120F".into(),
+            gradient_start_hex: "#241A4D".into(),
+            gradient_mid_hex: "#14244A".into(),
+            gradient_end_hex: "#0A0E1F".into(),
             gradient_mid_pos: 0.50,
             use_three_stops: true,
+            custom_blur: 1,
+            custom_dim: 35,
         }
     }
 }
@@ -4279,6 +4299,13 @@ pub struct CustomBackground {
 
 static CUSTOM_BACKGROUND: std::sync::Mutex<Option<std::sync::Arc<CustomBackground>>> =
     std::sync::Mutex::new(None);
+
+static CUSTOM_DIM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(35);
+
+/// How dark the Custom background is drawn, in percent.
+pub fn set_custom_background_dim(percent: u8) {
+    CUSTOM_DIM.store(percent.min(80), std::sync::atomic::Ordering::Relaxed);
+}
 
 /// Installs (or clears) the decoded GIF used by [`BackgroundMode::Custom`].
 pub fn set_custom_background(background: Option<CustomBackground>) {
@@ -4624,7 +4651,7 @@ mod tests {
         cfg.custom_bg_hex = "invalid".into();
         cfg.gradient_mid_pos = 99.0;
         cfg.sanitize();
-        assert_eq!(cfg.custom_bg_hex, "#13111C");
+        assert_eq!(cfg.custom_bg_hex, "#0A0E1F");
         assert_eq!(cfg.gradient_mid_pos, 0.85);
 
         cfg.apply_preset(ThemePreset::DaylightFrost);
