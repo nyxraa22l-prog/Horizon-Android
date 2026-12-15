@@ -37,6 +37,12 @@ pub(super) struct Wardrobe {
     pub view: [f32; 3],
     worker: Option<mpsc::Receiver<(String, Result<(cloud::Cache, bool), String>)>>,
     bitmap: Vec<([f32; 4], u32)>,
+    assets: Option<(image::RgbaImage, Option<image::RgbaImage>, Model)>,
+    pose: preview::Pose,
+    walk_yaw: Option<f32>,
+    walk_start: Option<std::time::Instant>,
+    walk_t: f32,
+    born: std::time::Instant,
     rect: [f32; 4],
     fingers: std::collections::BTreeMap<u64, [f32; 2]>,
     note: String,
@@ -68,6 +74,12 @@ impl Wardrobe {
             cache: Default::default(),
             worker: None,
             bitmap: vec![],
+            assets: None,
+            pose: Default::default(),
+            walk_yaw: None,
+            walk_start: None,
+            walk_t: 0.0,
+            born: std::time::Instant::now(),
             rect: [0.0; 4],
             view: [0.0; 3],
             fingers: Default::default(),
@@ -406,7 +418,20 @@ impl Wardrobe {
                 .and_then(|b| skins::read_cape(&b).ok())
         };
         let model = selection.model;
-        let image = preview::render(&skin, cape.as_ref(), model, self.camera, [160, 200]);
+        self.assets = Some((skin, cape, model));
+        self.rerender();
+    }
+    fn rerender(&mut self) {
+        let mut cam = self.camera;
+        if let Some(yaw) = self.walk_yaw {
+            cam.yaw = yaw;
+        }
+        let image = {
+            let Some((skin, cape, model)) = self.assets.as_ref() else {
+                return;
+            };
+            preview::render_posed(skin, cape.as_ref(), model.clone(), cam, [160, 200], self.pose)
+        };
         self.bitmap.clear();
         for y in 0..image.height() {
             let mut x = 0;
@@ -424,6 +449,54 @@ impl Wardrobe {
                     ));
                 }
             }
+        }
+    }
+    pub fn note(&self) -> &str {
+        &self.note
+    }
+    /// 1.0 while the character is still off-screen, 0.0 once it has walked in.
+    pub fn walk_offset(&self) -> f32 {
+        (1.0 - self.walk_t).clamp(0.0, 1.0)
+    }
+    /// Advances the idle / walk-in animation; re-rasterises only when the pose changes.
+    pub fn tick(&mut self, home: bool) {
+        use horizon_client::ui_theme::motion;
+        if motion::reduced_motion() {
+            if self.walk_t < 1.0 || self.pose != preview::Pose::default() || self.walk_yaw.is_some()
+            {
+                self.walk_t = 1.0;
+                self.walk_yaw = None;
+                self.pose = preview::Pose::default();
+                self.rerender();
+            }
+            return;
+        }
+        let now = std::time::Instant::now();
+        if home && self.walk_start.is_none() && self.walk_t < 1.0 {
+            self.walk_start = Some(now);
+        }
+        let q = |v: f32| (v / 2.0).round() * 2.0;
+        let mut pose = preview::Pose::default();
+        let mut yaw = None;
+        let walking = if self.walk_t < 1.0 { self.walk_start } else { None };
+        if let Some(start) = walking {
+            let p = (now.duration_since(start).as_secs_f32() / 2.4).clamp(0.0, 1.0);
+            self.walk_t = p;
+            let phase = p * 2.4 * 1.8 * std::f32::consts::TAU;
+            let settle = ((1.0 - p) * 6.0).min(1.0);
+            pose.arm_swing = q(32.0 * phase.sin() * settle);
+            pose.leg_swing = q(30.0 * phase.sin() * settle);
+            let s = p * p * (3.0 - 2.0 * p);
+            yaw = Some(-85.0 + 60.0 * s);
+        } else {
+            let t = now.duration_since(self.born).as_secs_f32();
+            pose.arm_swing = q(4.0 * (t * 2.1).sin());
+            pose.head_yaw = q(9.0 * (t * 0.7).sin());
+        }
+        if pose != self.pose || yaw != self.walk_yaw {
+            self.pose = pose;
+            self.walk_yaw = yaw;
+            self.rerender();
         }
     }
     /// Draws the current skin (already rasterised for the preview) inside `[x, y, w, h]`.
@@ -507,7 +580,7 @@ impl Wardrobe {
             self.camera.drag(point[0] - old[0], point[1] - old[1]);
         }
         self.fingers.insert(touch.id, point);
-        self.preview();
+        self.rerender();
         true
     }
 
@@ -522,41 +595,15 @@ impl Wardrobe {
     ) {
         use horizon_client::ui_theme::{Icon, active_theme, motion};
         let theme = active_theme();
+        self.tick(false);
         let now = std::time::Instant::now();
-        let tab_t = motion::spring_expressive_default(motion::progress(self.tab_changed_at, now, 0.24));
-        let sel_t = motion::spring_expressive_spatial(motion::progress(self.selection_changed_at, now, 0.26));
+        let tab_t =
+            motion::spring_expressive_default(motion::progress(self.tab_changed_at, now, 0.24));
+        let sel_t =
+            motion::spring_expressive_spatial(motion::progress(self.selection_changed_at, now, 0.26));
         let slide_y = (1.0 - tab_t) * 8.0;
-
         let h = ui.h;
-        let wide = w >= 580.0;
-
-        // 1. Header & Segmented Skins / Capes Switcher
-        ui.text(
-            Face::SemiBold,
-            19.0,
-            x,
-            top,
-            theme.text_primary,
-            "Skins & Capes Studio",
-        );
-        let subtitle = ui.fit_text(
-            Face::Regular,
-            11.5,
-            if self.capes {
-                "Preview 3D capes, manage local cape overrides, or activate cloud account capes."
-            } else {
-                "Inspect your 3D character model, switch arm styles, and manage local or cloud skins."
-            },
-            w,
-        );
-        ui.text(
-            Face::Regular,
-            11.5,
-            x,
-            top + 24.0,
-            theme.text_muted,
-            &subtitle,
-        );
+        let bottom = h - 2.0;
 
         let skin_count = self
             .library
@@ -575,29 +622,6 @@ impl Wardrobe {
             } else {
                 0
             };
-
-        let tabs_y = top + 46.0;
-        ui.rounded(x, tabs_y, w, 44.0, 8.0, theme.surface_dim);
-        ui.stroke_rounded(x, tabs_y, w, 44.0, 8.0, 2.0, theme.border);
-        let tw = (w - 10.0) * 0.5;
-        for (i, (lbl, is_cape, active)) in [
-            (format!("Skins ({skin_count})"), false, !self.capes),
-            (format!("Capes ({cape_count})"), true, self.capes),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let tx = x + 4.0 + i as f32 * (tw + 2.0);
-            let tr = [tx, tabs_y + 4.0, tw, 36.0];
-            if active {
-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 6.0, theme.accent);
-                ui.centered_fit(Face::SemiBold, 12.5, tr, theme.on_accent, &lbl);
-            } else {
-                ui.centered_fit(Face::Medium, 12.5, tr, theme.text_muted, &lbl);
-            }
-            targets.push((tr, Action::WardrobeKind(is_cape)));
-        }
-
         let selection = self
             .library
             .selections
@@ -605,119 +629,23 @@ impl Wardrobe {
             .cloned()
             .unwrap_or_default();
         let selected_id = if self.capes {
-            selection.cape.as_deref()
+            selection.cape.clone()
         } else {
-            selection.skin.as_deref()
+            selection.skin.clone()
         };
         let model = selection.model;
 
-        // 2. Left / Top Studio 3D Preview Card
-        let preview_y = tabs_y + 52.0;
-        let preview_w = if wide { 252.0_f32.min(w * 0.41) } else { w };
-        let preview_h = if wide {
-            (h - preview_y - 96.0).clamp(165.0, 280.0)
-        } else {
-            (h * 0.30).clamp(142.0, 196.0)
-        };
-        let px = x;
-        self.rect = [px, preview_y, preview_w, preview_h];
-
-        // Studio stage background with crisp 2px obsidian pixel frame and pedestal
-        ui.rounded(px, preview_y, preview_w, preview_h, 8.0, theme.surface);
-        ui.rounded(
-            px + 4.0,
-            preview_y + 4.0,
-            preview_w - 8.0,
-            preview_h - 8.0,
-            6.0,
-            theme.surface_dim,
-        );
-        ui.stroke_rounded(px, preview_y, preview_w, preview_h, 8.0, 2.0, theme.border);
-
-        // Studio floor pedestal oval beneath the character
-        let ped_w = (preview_w * 0.46).clamp(72.0, 124.0);
-        let ped_h = 12.0;
-        let ped_x = px + (preview_w - ped_w) * 0.5;
-        let ped_y = preview_y + preview_h - 52.0;
-        ui.rounded(ped_x, ped_y, ped_w, ped_h, 6.0, theme.accent_soft);
-        ui.stroke_rounded(ped_x, ped_y, ped_w, ped_h, 6.0, 2.0, theme.border);
-
-        // Top-left status badge inside studio card
-        let badge_txt = if self.capes {
-            if selection.hide_cape {
-                "Cape Hidden"
-            } else {
-                "3D Cape View"
-            }
-        } else if model == Model::Slim {
-            "Slim (3px Arms)"
-        } else {
-            "Classic (4px Arms)"
-        };
-        let badge_w = (ui.measure(Face::SemiBold, 11.0, badge_txt) + 18.0).min(preview_w * 0.60);
-        ui.rounded(
-            px + 10.0,
-            preview_y + 10.0,
-            badge_w,
-            24.0,
-            6.0,
-            theme.surface_selected,
-        );
-        ui.stroke_rounded(
-            px + 10.0,
-            preview_y + 10.0,
-            badge_w,
-            24.0,
-            6.0,
-            2.0,
-            theme.accent,
-        );
-        ui.centered_fit(
-            Face::SemiBold,
-            11.0,
-            [px + 10.0, preview_y + 10.0, badge_w, 24.0],
-            theme.text_primary,
-            badge_txt,
-        );
-
-        // Top-right orbit & zoom hint
-        let hint = format!("{:.0}%", self.camera.zoom * 100.0);
-        let hint_w = 48.0;
-        ui.rounded(
-            px + preview_w - hint_w - 10.0,
-            preview_y + 10.0,
-            hint_w,
-            24.0,
-            6.0,
-            theme.surface,
-        );
-        ui.stroke_rounded(
-            px + preview_w - hint_w - 10.0,
-            preview_y + 10.0,
-            hint_w,
-            24.0,
-            6.0,
-            2.0,
-            theme.border,
-        );
-        ui.centered_fit(
-            Face::Mono,
-            11.0,
-            [
-                px + preview_w - hint_w - 10.0,
-                preview_y + 10.0,
-                hint_w,
-                24.0,
-            ],
-            theme.text_muted,
-            &hint,
-        );
-
-        // Render 3D character bitmap with subtle selection pop scale
-        let pop = 0.97 + 0.03 * sel_t;
-        let scale = ((preview_w / 160.0).min((preview_h - 18.0) / 200.0)) * pop;
-        let ox = px + (preview_w - 160.0 * scale) * 0.5;
-        let oy = preview_y + (preview_h - 14.0 - 200.0 * scale) * 0.5;
+        // Left: character stage with rotate / model buttons.
+        let pw = 232.0_f32.min(w * 0.34);
+        let ph = (bottom - top).max(150.0);
+        self.rect = [x, top, pw, ph];
+        ui.rounded(x, top, pw, ph, 18.0, theme.surface);
+        ui.stroke_rounded(x, top, pw, ph, 18.0, 1.0, theme.border);
+        let ctrl_y = top + ph - 36.0;
+        let avail_h = (ph - 48.0).max(100.0);
+        let scale = ((pw - 16.0) / 160.0).min(avail_h / 200.0) * (0.97 + 0.03 * sel_t);
+        let ox = x + (pw - 160.0 * scale) * 0.5;
+        let oy = top + 6.0 + (avail_h - 200.0 * scale) * 0.5;
         for ([bx, by, bw, bh], col) in &self.bitmap {
             ui.rounded(
                 ox + bx * scale,
@@ -728,41 +656,32 @@ impl Wardrobe {
                 *col,
             );
         }
-
-        // Floating camera orbit dock at the bottom of the 3D preview card
-        let control_y = preview_y + preview_h - 42.0;
-        let btn_w = 44.0;
-        let gap = 8.0;
-        let cluster = 2.0 * btn_w + gap;
-        let cx = px + (preview_w - cluster) * 0.5;
-        for (i, (label, action)) in [
-            ("<", Action::WardrobeRotate(-1)),
-            (">", Action::WardrobeRotate(1)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            button(
-                ui,
-                targets,
-                [cx + i as f32 * (btn_w + gap), control_y, btn_w, 36.0],
-                label,
-                action,
-                false,
-            );
-        }
-
-        // Primary quick-toggle button directly below 3D preview card (>=44dp)
-        let primary_toggle_y = preview_y + preview_h + 8.0;
+        button(
+            ui,
+            targets,
+            [x + 8.0, ctrl_y, 30.0, 28.0],
+            "<",
+            Action::WardrobeRotate(-1),
+            false,
+        );
+        button(
+            ui,
+            targets,
+            [x + pw - 38.0, ctrl_y, 30.0, 28.0],
+            ">",
+            Action::WardrobeRotate(1),
+            false,
+        );
+        let mid = [x + 46.0, ctrl_y, (pw - 92.0).max(40.0), 28.0];
         if self.capes {
             button(
                 ui,
                 targets,
-                [px, primary_toggle_y, preview_w, 44.0],
+                mid,
                 if selection.hide_cape {
-                    "Cape Visibility: Hidden (Tap to Show)"
+                    "Cape: Hidden"
                 } else {
-                    "Cape Visibility: Shown (Tap to Hide)"
+                    "Cape: Shown"
                 },
                 Action::WardrobeHideCape,
                 !selection.hide_cape,
@@ -771,418 +690,179 @@ impl Wardrobe {
             button(
                 ui,
                 targets,
-                [px, primary_toggle_y, preview_w, 44.0],
-                if model == Model::Slim {
-                    "Arm Model: Alex / Slim (3px)"
-                } else {
-                    "Arm Model: Steve / Classic (4px)"
-                },
+                mid,
+                if model == Model::Slim { "Slim" } else { "Klasik" },
                 Action::WardrobeModel,
                 false,
             );
         }
 
-        // 3. Right / Bottom Gallery & Details Column
-        let lx = if wide { x + preview_w + 16.0 } else { x };
-        let lw = if wide { w - preview_w - 16.0 } else { w };
-        let listtop = if wide {
-            preview_y + slide_y
-        } else {
-            primary_toggle_y + 52.0 + slide_y
-        };
-
-        // Active Appearance Details & Primary Action Bar
-        let active_title = if let Some(id) = selected_id {
-            self.library
-                .entries
-                .iter()
-                .find(|e| e.id == id && e.kind == self.kind())
-                .map(|e| format!("Active Local: {}", e.title))
-                .unwrap_or_else(|| "Active Local Override".into())
-        } else if self.capes {
-            if selection.hide_cape {
-                "Cape Hidden Locally".into()
-            } else if let Some(c) = self.cache.snapshot.capes.iter().find(|c| c.active) {
-                format!("Active Cloud Cape: {}", c.title)
-            } else if self.provider.is_some() {
-                "Account Cloud Cape".into()
+        // Right: tabs + actions row, then the grid of skins / capes.
+        let rx = x + pw + 12.0;
+        let rw = (w - pw - 12.0).max(120.0);
+        let ty = top + slide_y;
+        ui.rounded(rx, ty, 150.0, 30.0, 15.0, theme.surface);
+        ui.stroke_rounded(rx, ty, 150.0, 30.0, 15.0, 1.0, theme.border);
+        for (i, (lbl, is_cape, active)) in [
+            (format!("Skin {skin_count}"), false, !self.capes),
+            (format!("Cape {cape_count}"), true, self.capes),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let tr = [rx + 3.0 + i as f32 * 72.0, ty + 3.0, 72.0, 24.0];
+            if active {
+                ui.rounded(tr[0], tr[1], tr[2], tr[3], 12.0, theme.accent);
+                ui.centered_fit(Face::SemiBold, 11.0, tr, theme.on_accent, &lbl);
             } else {
-                "No Cape Equipped".into()
+                ui.centered_fit(Face::Medium, 11.0, tr, theme.text_muted, &lbl);
             }
-        } else if self.provider.is_some() {
-            format!("Cloud Profile ({})", self.name)
-        } else {
-            "Default Appearance (Steve / Classic)".into()
-        };
-
-        let detail_h = 58.0;
-        ui.rounded(lx, listtop, lw, detail_h, 8.0, theme.surface);
-        ui.stroke_rounded(lx, listtop, lw, detail_h, 8.0, 2.0, theme.border);
-        let import_w = (lw * 0.42).clamp(124.0, 176.0);
-        let info_w = (lw - import_w - 26.0).max(60.0);
-        let fitted_active = ui.fit_text(Face::SemiBold, 13.0, &active_title, info_w);
-        ui.text(
-            Face::SemiBold,
-            13.0,
-            lx + 12.0,
-            listtop + 8.0,
-            theme.text_primary,
-            &fitted_active,
-        );
-        let detail_sub = if self.worker.is_some() {
-            "Synchronizing with account service..."
-        } else if crate::documents::busy() {
-            "Waiting for Android file picker..."
-        } else if self.capes {
-            "Import a 64×32 PNG cape or select below"
-        } else {
-            "Import a 64×64 PNG skin or select below"
-        };
-        let fitted_sub = ui.fit_text(Face::Regular, 11.2, detail_sub, info_w);
-        ui.text(
-            Face::Regular,
-            11.2,
-            lx + 12.0,
-            listtop + 31.0,
-            if self.worker.is_some() {
-                theme.accent
+            targets.push((tr, Action::WardrobeKind(is_cape)));
+        }
+        let mut actions: Vec<(&str, Action, bool)> =
+            vec![("+ Import", Action::WardrobeImport, true)];
+        if self.provider.is_some() {
+            if !self.capes {
+                actions.push(("Upload", Action::WardrobeUpload, false));
+            }
+            actions.push((
+                if self.worker.is_some() {
+                    "Sync..."
+                } else {
+                    "Refresh"
+                },
+                Action::WardrobeCloud,
+                false,
+            ));
+        }
+        actions.push((
+            if self.provider.is_some() {
+                "Pakai cloud"
             } else {
-                theme.text_muted
+                "Reset"
             },
-            &fitted_sub,
-        );
-        button(
-            ui,
-            targets,
-            [lx + lw - import_w - 8.0, listtop + 7.0, import_w, 44.0],
-            if self.capes {
-                "+ Import Cape PNG"
-            } else {
-                "+ Import Skin PNG"
-            },
-            Action::WardrobeImport,
-            true,
-        );
+            Action::WardrobeUseCloud,
+            false,
+        ));
+        let mut bx = rx + rw;
+        for (lbl, act, accent) in actions {
+            let bw = (ui.measure(Face::Medium, 11.0, lbl) + 26.0).max(60.0);
+            bx -= bw;
+            button(ui, targets, [bx, ty, bw, 30.0], lbl, act, accent);
+            bx -= 6.0;
+        }
 
-        let list_start = listtop + detail_h + 10.0;
-        let bottom = h - 46.0;
-        let mut row = list_start - scroll;
-        let card_h = 54.0;
-        let card_step = 62.0;
+        let mut items: Vec<(String, bool, Action)> = Vec::new();
+        if self.capes && self.provider.is_some() {
+            for (index, cape) in self.cache.snapshot.capes.iter().enumerate() {
+                let active = cape.active && selected_id.is_none() && !selection.hide_cape;
+                items.push((cape.title.clone(), active, Action::WardrobeActivateCape(index)));
+            }
+        }
+        let wanted = self.kind();
+        for (index, entry) in self.library.entries.iter().enumerate() {
+            if entry.kind != wanted {
+                continue;
+            }
+            items.push((
+                entry.title.clone(),
+                selected_id.as_deref() == Some(entry.id.as_str()),
+                Action::WardrobeSelect(index),
+            ));
+        }
 
-        let draw_gallery_item = |ui: &mut Ui,
-                                 targets: &mut Vec<([f32; 4], Action)>,
-                                 ry: f32,
-                                 title: &str,
-                                 badge: &str,
-                                 is_selected: bool,
-                                 action: Action| {
-            let r = [lx, ry, lw, card_h];
+        let gy = top + 40.0;
+        let cols: usize = if rw >= 420.0 { 4 } else { 3 };
+        let gap = 8.0;
+        let cw = (rw - gap * (cols as f32 - 1.0)) / cols as f32;
+        let ch = 92.0;
+        let step = ch + gap;
+        let total = items.len() + 1;
+        let rows = total.div_ceil(cols);
+        for i in 0..total {
+            let cx = rx + (i % cols) as f32 * (cw + gap);
+            let cy = gy + (i / cols) as f32 * step - scroll;
+            if cy < gy - 4.0 || cy + ch > bottom + 4.0 {
+                continue;
+            }
+            let rect = [cx, cy, cw, ch];
+            if i == items.len() {
+                ui.stroke_rounded(cx, cy, cw, ch, 14.0, 1.5, theme.accent);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    22.0,
+                    [cx, cy + 14.0, cw, 30.0],
+                    theme.accent,
+                    "+",
+                );
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    [cx, cy + 52.0, cw, 20.0],
+                    theme.accent,
+                    if self.capes {
+                        "Import cape"
+                    } else {
+                        "Import skin"
+                    },
+                );
+                targets.push((rect, Action::WardrobeImport));
+                continue;
+            }
+            let (title, selected, action) = &items[i];
             ui.rounded(
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                8.0,
-                if is_selected {
+                cx,
+                cy,
+                cw,
+                ch,
+                14.0,
+                if *selected {
                     theme.surface_selected
                 } else {
                     theme.surface
                 },
             );
             ui.stroke_rounded(
-                r[0],
-                r[1],
-                r[2],
-                r[3],
-                8.0,
-                2.0,
-                if is_selected {
-                    theme.accent
-                } else {
-                    theme.border
-                },
+                cx,
+                cy,
+                cw,
+                ch,
+                14.0,
+                if *selected { 1.5 } else { 1.0 },
+                if *selected { theme.accent } else { theme.border },
             );
-            // Leading icon badge
-            let ib = [r[0] + 10.0, r[1] + 12.0, 30.0, 30.0];
-            ui.rounded(
-                ib[0],
-                ib[1],
-                ib[2],
-                ib[3],
-                6.0,
-                if is_selected {
-                    theme.accent
-                } else {
-                    theme.surface_dim
-                },
-            );
-            if is_selected {
-                ui.icon(Icon::Check, ib[0] + 7.0, ib[1] + 7.0, 16.0, theme.on_accent);
-            } else {
-                ui.icon(
-                    Icon::Installed,
-                    ib[0] + 7.0,
-                    ib[1] + 7.0,
-                    16.0,
-                    theme.text_muted,
-                );
-            }
-            let max_tw = (lw - 144.0).max(60.0);
-            let t_fit = ui.fit_text(Face::SemiBold, 13.5, title, max_tw);
-            ui.text(
-                Face::SemiBold,
-                13.5,
-                r[0] + 48.0,
-                r[1] + 8.0,
-                theme.text_primary,
-                &t_fit,
-            );
-            let b_fit = ui.fit_text(Face::Regular, 11.2, badge, max_tw);
-            ui.text(
-                Face::Regular,
-                11.2,
-                r[0] + 48.0,
-                r[1] + 29.0,
-                if is_selected {
+            ui.icon(
+                Icon::Skins,
+                cx + (cw - 26.0) * 0.5,
+                cy + 12.0,
+                26.0,
+                if *selected {
                     theme.accent
                 } else {
                     theme.text_muted
                 },
-                &b_fit,
-            );
-
-            let pill_txt = if is_selected { "Active" } else { "Apply" };
-            let pill_w = 72.0;
-            let pr = [r[0] + lw - pill_w - 10.0, r[1] + 10.0, pill_w, 34.0];
-            ui.rounded(
-                pr[0],
-                pr[1],
-                pr[2],
-                pr[3],
-                6.0,
-                if is_selected {
-                    theme.accent
-                } else {
-                    theme.surface_dim
-                },
-            );
-            ui.stroke_rounded(
-                pr[0],
-                pr[1],
-                pr[2],
-                pr[3],
-                6.0,
-                2.0,
-                if is_selected {
-                    theme.accent
-                } else {
-                    theme.border
-                },
             );
             ui.centered_fit(
                 Face::SemiBold,
-                11.2,
-                pr,
-                if is_selected {
-                    theme.on_accent
-                } else {
-                    theme.text_primary
-                },
-                pill_txt,
+                11.0,
+                [cx + 4.0, cy + 46.0, cw - 8.0, 18.0],
+                theme.text_primary,
+                title,
             );
-            targets.push((r, action));
-        };
-
-        let mut shown_items = 0usize;
-
-        // Cloud Capes (when on Capes tab and signed into an account)
-        if self.capes && self.provider.is_some() {
-            for (index, cape) in self.cache.snapshot.capes.iter().enumerate() {
-                shown_items += 1;
-                if row >= list_start - 4.0 && row + card_h <= bottom + 4.0 {
-                    let is_active = cape.active && selected_id.is_none() && !selection.hide_cape;
-                    draw_gallery_item(
-                        ui,
-                        targets,
-                        row,
-                        &cape.title,
-                        if is_active {
-                            "Cloud Cape · Equipped on profile"
-                        } else {
-                            "Cloud Cape · Tap to activate"
-                        },
-                        is_active,
-                        Action::WardrobeActivateCape(index),
-                    );
-                }
-                row += card_step;
-            }
-        }
-
-        // Local Gallery Items (Skins or Capes)
-        for (index, entry) in self
-            .library
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.kind == self.kind())
-        {
-            shown_items += 1;
-            if row >= list_start - 4.0 && row + card_h <= bottom + 4.0 {
-                let is_sel = selected_id == Some(entry.id.as_str());
-                draw_gallery_item(
-                    ui,
-                    targets,
-                    row,
-                    &entry.title,
-                    if is_sel {
-                        "Local Gallery · Currently applied"
-                    } else if self.capes {
-                        "Local Cape PNG · Tap to equip"
-                    } else {
-                        "Local Skin PNG · Tap to equip"
-                    },
-                    is_sel,
-                    Action::WardrobeSelect(index),
-                );
-            }
-            row += card_step;
-        }
-
-        // Empty State Card when gallery has no items for this tab
-        if shown_items == 0 {
-            if row >= list_start - 4.0 && row + 72.0 <= bottom + 8.0 {
-                ui.rounded(lx, row, lw, 72.0, 8.0, theme.surface_dim);
-                ui.stroke_rounded(lx, row, lw, 72.0, 8.0, 2.0, theme.border);
-                ui.text(
-                    Face::SemiBold,
-                    13.5,
-                    lx + 14.0,
-                    row + 12.0,
-                    theme.text_primary,
-                    if self.capes {
-                        "No custom capes in your gallery yet"
-                    } else {
-                        "No custom skins in your gallery yet"
-                    },
-                );
-                let empty_sub = ui.fit_text(
-                    Face::Regular,
-                    11.5,
-                    if self.capes {
-                        "Tap '+ Import Cape PNG' above to add a 64×32 cape texture from your device."
-                    } else {
-                        "Tap '+ Import Skin PNG' above to add a 64×64 skin texture from your device."
-                    },
-                    lw - 28.0,
-                );
-                ui.text(
-                    Face::Regular,
-                    11.5,
-                    lx + 14.0,
-                    row + 37.0,
-                    theme.text_muted,
-                    &empty_sub,
-                );
-            }
-            row += 80.0;
-        }
-
-        // Account & Reset Action Buttons (>=44dp)
-        if self.provider.is_none() {
-            if row >= list_start - 4.0 && row + 44.0 <= bottom + 4.0 {
-                button(
-                    ui,
-                    targets,
-                    [lx, row, lw, 44.0],
-                    if self.capes {
-                        "Clear Local Cape Override"
-                    } else {
-                        "Reset to Default Appearance Locally"
-                    },
-                    Action::WardrobeUseCloud,
-                    false,
-                );
-            }
-            row += 52.0;
-        } else {
-            let half_w = (lw - 8.0) * 0.5;
-            if row >= list_start - 4.0 && row + 44.0 <= bottom + 4.0 {
-                button(
-                    ui,
-                    targets,
-                    [lx, row, half_w, 44.0],
-                    "Use Cloud Appearance",
-                    Action::WardrobeUseCloud,
-                    false,
-                );
-                button(
-                    ui,
-                    targets,
-                    [lx + half_w + 8.0, row, half_w, 44.0],
-                    if self.worker.is_some() {
-                        "Syncing Cloud..."
-                    } else {
-                        "Refresh Cloud Profile"
-                    },
-                    Action::WardrobeCloud,
-                    false,
-                );
-            }
-            row += 52.0;
-            if !self.capes {
-                if row >= list_start - 4.0 && row + 44.0 <= bottom + 4.0 {
-                    button(
-                        ui,
-                        targets,
-                        [lx, row, lw, 44.0],
-                        if self.provider == Some(Provider::Microsoft) {
-                            "Upload Selected Skin to Microsoft Profile"
-                        } else {
-                            "Manage Ely.by Cloud Skin on Website"
-                        },
-                        Action::WardrobeUpload,
-                        false,
-                    );
-                }
-                row += 52.0;
-            }
-        }
-
-        self.view = [list_start, bottom, (row + scroll + 42.0 - bottom).max(0.0)];
-
-        // Bottom status / feedback bar (2px obsidian border, >=11.5dp text)
-        if !self.note.is_empty() {
-            let banner_y = h - 40.0;
-            ui.rounded(x, banner_y, w, 34.0, 8.0, theme.surface_dim);
-            ui.stroke_rounded(
-                x,
-                banner_y,
-                w,
-                34.0,
-                8.0,
-                2.0,
-                if self.damaged {
-                    theme.danger
-                } else {
-                    theme.border
-                },
-            );
-            let note_col = if self.damaged {
-                theme.danger
-            } else {
-                theme.text_muted
-            };
-            let note = ui.fit_text(Face::Regular, 11.5, &self.note, w - 24.0);
-            ui.text(
+            ui.centered_fit(
                 Face::Regular,
-                11.5,
-                x + 12.0,
-                banner_y + 9.0,
-                note_col,
-                &note,
+                10.0,
+                [cx + 4.0, cy + 66.0, cw - 8.0, 16.0],
+                if *selected {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                },
+                if *selected { "Dipakai" } else { "Pakai" },
             );
+            targets.push((rect, *action));
         }
+        let max_scroll = (rows as f32 * step - (bottom - gy)).max(0.0);
+        self.view = [gy, bottom, max_scroll];
     }
 }

@@ -49,12 +49,55 @@ pub fn mannequin() -> RgbaImage {
     })
 }
 
+/// Small animation pose: degrees of swing for arms and legs, and head turn.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Pose {
+    pub head_yaw: f32,
+    pub arm_swing: f32,
+    pub leg_swing: f32,
+}
+#[derive(Clone, Copy)]
+struct Xform {
+    pivot: [f32; 3],
+    rx: f32,
+    ry: f32,
+}
+impl Pose {
+    fn part(&self, index: usize, arm: f32) -> Option<Xform> {
+        match index {
+            0 => Some(Xform { pivot: [0.0, 24.0, 0.0], rx: 0.0, ry: self.head_yaw }),
+            2 => Some(Xform { pivot: [-4.0 - arm / 2.0, 24.0, 0.0], rx: self.arm_swing, ry: 0.0 }),
+            3 => Some(Xform { pivot: [4.0 + arm / 2.0, 24.0, 0.0], rx: -self.arm_swing, ry: 0.0 }),
+            4 => Some(Xform { pivot: [-2.0, 12.0, 0.0], rx: -self.leg_swing, ry: 0.0 }),
+            5 => Some(Xform { pivot: [2.0, 12.0, 0.0], rx: self.leg_swing, ry: 0.0 }),
+            _ => None,
+        }
+    }
+}
+
 struct Raster {
     image: RgbaImage,
     depth: Vec<f32>,
     camera: Camera,
+    xform: Option<Xform>,
 }
 impl Raster {
+    fn posed(&self, p: [f32; 3]) -> [f32; 3] {
+        let Some(t) = self.xform else {
+            return p;
+        };
+        let [px, py, pz] = t.pivot;
+        let (mut x, mut y, mut z) = (p[0] - px, p[1] - py, p[2] - pz);
+        if t.rx != 0.0 {
+            let (s, c) = t.rx.to_radians().sin_cos();
+            (y, z) = (y * c - z * s, y * s + z * c);
+        }
+        if t.ry != 0.0 {
+            let (s, c) = t.ry.to_radians().sin_cos();
+            (x, z) = (x * c + z * s, -x * s + z * c);
+        }
+        [x + px, y + py, z + pz]
+    }
     fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let (s, c) = self.camera.yaw.to_radians().sin_cos();
         let (x, z) = (x * c + z * s, -x * s + z * c);
@@ -201,7 +244,7 @@ impl Raster {
             }
         }
         for (points, [u, v, w, h], light) in faces {
-            let points = points.map(|p| self.project(p));
+            let points = points.map(|p| self.project(self.posed(p)));
             let uv = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
             for [a, b, c] in [[0, 1, 2], [0, 2, 3]] {
                 self.triangle(
@@ -224,11 +267,24 @@ pub fn render(
     camera: Camera,
     size: [u32; 2],
 ) -> RgbaImage {
+    render_posed(skin, cape, model, camera, size, Pose::default())
+}
+
+/// Same as [`render`] with arms, legs and head rotated by `pose`.
+pub fn render_posed(
+    skin: &RgbaImage,
+    cape: Option<&RgbaImage>,
+    model: Model,
+    camera: Camera,
+    size: [u32; 2],
+    pose: Pose,
+) -> RgbaImage {
     let [width, height] = size.map(|v| v.clamp(16, 1024));
     let mut raster = Raster {
         image: RgbaImage::new(width, height),
         depth: vec![f32::INFINITY; (width * height) as usize],
         camera,
+        xform: None,
     };
     let normalized = horizon_core::player_texture::process_legacy_skin(
         skin.width(),
@@ -249,7 +305,7 @@ pub fn render(
     let cape = cape_image.as_ref();
     let arm = if model == Model::Slim { 3.0 } else { 4.0 };
     let modern = skin.height() == 64;
-    for (center, dimensions, uv, outer) in [
+    for (index, (center, dimensions, uv, outer)) in [
         (
             [0.0, 28.0, 0.0],
             [8.0, 8.0, 8.0],
@@ -286,7 +342,11 @@ pub fn render(
             if modern { [16.0, 48.0] } else { [0.0, 16.0] },
             modern.then_some([0.0, 48.0]),
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        raster.xform = pose.part(index, arm);
         raster.cuboid(skin, center, dimensions, uv, 0.0, false);
         if let Some(uv) = outer {
             raster.cuboid(
@@ -299,6 +359,7 @@ pub fn render(
             );
         }
     }
+    raster.xform = None;
     if let Some(cape) = cape {
         raster.cuboid(
             cape,

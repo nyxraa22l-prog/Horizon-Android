@@ -96,6 +96,8 @@ pub(crate) struct AnimState {
     pub page_slide: f32,
     pub sub_tab_t: f32,
     pub toast_anim: f32,
+    pub toast_key: String,
+    pub toast_at: std::time::Instant,
     pub progress_smooth: f32,
     pub modal_anim: f32,
     pub shimmer_phase: f32,
@@ -121,6 +123,8 @@ impl Default for AnimState {
             page_slide: 0.0,
             sub_tab_t: 1.0,
             toast_anim: 1.0,
+            toast_key: String::new(),
+            toast_at: std::time::Instant::now(),
             progress_smooth: 0.0,
             modal_anim: 0.0,
             shimmer_phase: 0.0,
@@ -1581,13 +1585,17 @@ impl Launcher {
                 if w >= 620.0 {
                     let skin_h = (full_h * 0.42).clamp(120.0, 180.0);
                     let skin_w = skin_h * 0.8;
-                    let bob = (horizon_client::ui_theme::motion::ambient_time() * 1.75).sin() * 3.0;
                     let skin_x = 36.0;
                     let skin_y = full_h - 56.0 - skin_h;
+                    self.wardrobe.tick(true);
+                    let walk = self.wardrobe.walk_offset();
+                    let dx = -(skin_x + skin_w + 24.0) * walk;
                     self.wardrobe
-                        .draw_character(&mut ui, skin_x, skin_y + bob, skin_w, skin_h);
-                    self.targets
-                        .push(([skin_x, skin_y, skin_w, skin_h], Action::Page(Page::Skins)));
+                        .draw_character(&mut ui, skin_x + dx, skin_y, skin_w, skin_h);
+                    if walk < 0.02 {
+                        self.targets
+                            .push(([skin_x, skin_y, skin_w, skin_h], Action::Page(Page::Skins)));
+                    }
                 }
 
                 let is_launching = self.launching || self.session_worker.is_some();
@@ -1711,9 +1719,9 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 self.catalog.scroll,
-                content_x,
-                content_w,
-                62.0 + slide_y,
+                12.0,
+                w - 24.0,
+                46.0 + slide_y,
             );
             self.list_view = Some(self.wardrobe.view);
             self.catalog.scroll = self.catalog.scroll.min(self.wardrobe.view[2]);
@@ -1807,7 +1815,7 @@ impl Launcher {
                 false,
             );
             let status_line = self.error.as_deref().unwrap_or(&self.catalog.status);
-            let has_status = !status_line.is_empty();
+            let has_status = false;
             if has_status {
                 let fitted_status = ui.fit_text(Face::Regular, 10.0, status_line, content_w);
                 ui.text(
@@ -2108,20 +2116,32 @@ impl Launcher {
         let in_progress_dialog = (page == Page::Play && self.worker.is_some())
             || (self.catalog.downloading.is_some() && self.catalog.busy());
         if !in_progress_dialog {
-            let status = self.error.as_deref().unwrap_or(&self.catalog.status);
-            if !status.is_empty() && !page.is_catalog() {
-                let (toast_y, toast_w) = if page == Page::Play {
-                    (46.0, (content_w - 180.0).max(120.0))
-                } else {
-                    (h - 34.0, content_w.max(160.0))
-                };
+            // Every notice is a small bar at the top right that fades away on its own.
+            let mut status: String = self
+                .error
+                .clone()
+                .unwrap_or_else(|| self.catalog.status.clone());
+            if status.is_empty() && page == Page::Skins {
+                status = self.wardrobe.note().to_owned();
+            }
+            if status != self.anim.toast_key {
+                self.anim.toast_key = status.clone();
+                self.anim.toast_at = std::time::Instant::now();
+            }
+            let shown = self.anim.toast_at.elapsed().as_secs_f32();
+            if !status.is_empty() && shown < 4.5 {
+                let toast_w = (ui.measure(Face::Medium, 11.5, &status) + 56.0)
+                    .clamp(160.0, (w * 0.6).max(200.0));
+                let fade_in = (shown / 0.25).min(1.0);
+                let fade_out = ((4.5 - shown) / 0.4).clamp(0.0, 1.0);
+                let toast_y = if page == Page::Play { 82.0 } else { 44.0 } - (1.0 - fade_in) * 10.0;
                 ui.m3_snackbar_toast(
-                    content_x,
+                    w - toast_w - 12.0,
                     toast_y,
                     toast_w,
-                    status,
+                    &status,
                     self.error.is_some(),
-                    self.anim.toast_anim,
+                    fade_in.min(fade_out),
                 );
             }
         }
@@ -4964,23 +4984,26 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 12;
+                let count = 13;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 10.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 11.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 10.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 11.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
 
-                let theme_str = format!("{} ›", c.theme.preset.label());
+                let blur_str = format!("{}", c.theme.custom_blur);
+                let blur_frac = (c.theme.custom_blur as f32 / 4.0).clamp(0.0, 1.0);
+                let dim_str = format!("{}%", c.theme.custom_dim);
+                let dim_frac = (c.theme.custom_dim as f32 / 80.0).clamp(0.0, 1.0);
                 let ui_scale_str = format!("{} v", c.ui_scale_label());
                 let profile_str = format!("Profile {} v", c.profile + 1);
                 let input_str = format!("{} v", c.input_host.label());
@@ -5001,20 +5024,31 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                let rows: [(&str, &str, SettingControl<'_>); 13] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
                         SettingControl::SectionHeader(c.theme.preset.label(), Icon::Settings),
                     ),
                     (
-                        "Theme",
-                        "Preset themes, custom solid/accent colors, multi-stop gradients & light/dark mode",
-                        SettingControl::Button(
-                            &theme_str,
-                            Action::SettingsCat(SettingsCategory::Theme),
-                            true,
-                        ),
+                        "Background blur",
+                        "Blur for your photo or GIF background (0-4)",
+                        SettingControl::Slider {
+                            value_label: &blur_str,
+                            fraction: blur_frac,
+                            minus_action: Action::StepBgBlur(-1),
+                            plus_action: Action::StepBgBlur(1),
+                        },
+                    ),
+                    (
+                        "Background dim",
+                        "Darken the background so text stays readable (0-80%)",
+                        SettingControl::Slider {
+                            value_label: &dim_str,
+                            fraction: dim_frac,
+                            minus_action: Action::StepBgDim(-1),
+                            plus_action: Action::StepBgDim(1),
+                        },
                     ),
                     (
                         "Launcher UI scale (Phone DPI)",

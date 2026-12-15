@@ -244,6 +244,16 @@ impl Config {
         }
         config.name = truncate_player_name(&config.name);
         config.mod_source = crate::shader_catalog::Origin::Horizon;
+        {
+            use horizon_client::ui_theme::{BackgroundMode, ThemePreset};
+            if config.theme.preset != ThemePreset::LumiNyx {
+                let mode = config.theme.background_mode;
+                config.theme.apply_preset(ThemePreset::LumiNyx);
+                if mode == BackgroundMode::Custom {
+                    config.theme.background_mode = mode;
+                }
+            }
+        }
         config.theme.sanitize();
         horizon_client::ui_theme::set_active_theme(config.theme.resolve());
         horizon_client::ui_theme::motion::set_reduced_motion(
