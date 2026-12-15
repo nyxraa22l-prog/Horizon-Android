@@ -22,6 +22,9 @@ pub struct Selection {
     pub skin: Option<String>,
     pub cape: Option<String>,
     pub model: Model,
+    /// The player picked the model by hand; it then wins over the cloud and detection.
+    #[serde(default)]
+    pub model_manual: bool,
     /// Hide even the account's equipped cape, locally only.
     #[serde(default)]
     pub hide_cape: bool,
@@ -162,7 +165,20 @@ impl Library {
         }
         let selection = self.selections.entry(account_key.into()).or_default();
         match kind {
-            Kind::Skin => selection.skin = Some(id.into()),
+            Kind::Skin => {
+                selection.skin = Some(id.into());
+                selection.model_manual = false;
+                if let Ok(image) = Self::image(root, id)
+                    .and_then(|p| read_file(&p))
+                    .and_then(|b| read_skin(&b))
+                {
+                    selection.model = if super::detect_slim(&image) {
+                        Model::Slim
+                    } else {
+                        Model::Classic
+                    };
+                }
+            }
             Kind::Cape => {
                 selection.cape = Some(id.into());
                 selection.hide_cape = false;
@@ -191,7 +207,7 @@ impl Library {
         } else {
             local(&selection.cape)?.or_else(|| cloud.and_then(|(_, _, p)| p.map(Path::to_owned)))
         };
-        let slim = if selection.skin.is_some() {
+        let slim = if selection.skin.is_some() || selection.model_manual {
             selection.model == Model::Slim
         } else {
             cloud.is_some_and(|(_, s, _)| s)

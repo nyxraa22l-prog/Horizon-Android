@@ -106,6 +106,12 @@ pub fn read_skin(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     }
 }
 
+/// Slim ("Alex") skins leave the extra arm column (x 54-55) fully transparent.
+pub fn detect_slim(skin: &image::RgbaImage) -> bool {
+    skin.height() == 64
+        && (54..56).all(|x| (20..32).all(|y| skin.get_pixel(x, y).0[3] == 0))
+}
+
 /// A cape's picture, if it is one: 64×32 or 22×17.
 pub fn read_cape(bytes: &[u8]) -> Result<image::RgbaImage, String> {
     match dimensions(bytes)? {

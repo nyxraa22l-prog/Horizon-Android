@@ -49,29 +49,55 @@ pub fn mannequin() -> RgbaImage {
     })
 }
 
-/// Small animation pose: degrees of swing for arms and legs, and head turn.
+/// Animation pose in degrees (limb rotations) and model units (`bob`).
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Pose {
     pub head_yaw: f32,
-    pub arm_swing: f32,
-    pub leg_swing: f32,
+    pub head_pitch: f32,
+    pub body_yaw: f32,
+    pub bob: f32,
+    /// Forward/back swing of the player's right and left arm.
+    pub arm_r: f32,
+    pub arm_l: f32,
+    /// Sideways lift of the arms (0 = hanging, 90 = straight out, 180 = straight up).
+    pub lift_r: f32,
+    pub lift_l: f32,
+    pub leg_r: f32,
+    pub leg_l: f32,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Xform {
     pivot: [f32; 3],
     rx: f32,
     ry: f32,
+    rz: f32,
+    dy: f32,
 }
 impl Pose {
     fn part(&self, index: usize, arm: f32) -> Option<Xform> {
+        let at = |pivot: [f32; 3], rx: f32, ry: f32, rz: f32| {
+            Some(Xform { pivot, rx, ry, rz, dy: 0.0 })
+        };
         match index {
-            0 => Some(Xform { pivot: [0.0, 24.0, 0.0], rx: 0.0, ry: self.head_yaw }),
-            2 => Some(Xform { pivot: [-4.0 - arm / 2.0, 24.0, 0.0], rx: self.arm_swing, ry: 0.0 }),
-            3 => Some(Xform { pivot: [4.0 + arm / 2.0, 24.0, 0.0], rx: -self.arm_swing, ry: 0.0 }),
-            4 => Some(Xform { pivot: [-2.0, 12.0, 0.0], rx: -self.leg_swing, ry: 0.0 }),
-            5 => Some(Xform { pivot: [2.0, 12.0, 0.0], rx: self.leg_swing, ry: 0.0 }),
+            0 => at([0.0, 24.0, 0.0], self.head_pitch, self.head_yaw, 0.0),
+            2 => at([-4.0 - arm / 2.0, 24.0, 0.0], self.arm_r, 0.0, -self.lift_r),
+            3 => at([4.0 + arm / 2.0, 24.0, 0.0], self.arm_l, 0.0, self.lift_l),
+            4 => at([-2.0, 12.0, 0.0], self.leg_r, 0.0, 0.0),
+            5 => at([2.0, 12.0, 0.0], self.leg_l, 0.0, 0.0),
             _ => None,
         }
+    }
+    /// Applied to every part after its own rotation: torso twist and bounce.
+    fn whole(&self) -> Option<Xform> {
+        if self.body_yaw == 0.0 && self.bob == 0.0 {
+            return None;
+        }
+        Some(Xform {
+            pivot: [0.0, 12.0, 0.0],
+            ry: self.body_yaw,
+            dy: self.bob,
+            ..Default::default()
+        })
     }
 }
 
@@ -80,23 +106,31 @@ struct Raster {
     depth: Vec<f32>,
     camera: Camera,
     xform: Option<Xform>,
+    whole: Option<Xform>,
+}
+fn turn(t: Option<Xform>, p: [f32; 3]) -> [f32; 3] {
+    let Some(t) = t else {
+        return p;
+    };
+    let [px, py, pz] = t.pivot;
+    let (mut x, mut y, mut z) = (p[0] - px, p[1] - py, p[2] - pz);
+    if t.rx != 0.0 {
+        let (s, c) = t.rx.to_radians().sin_cos();
+        (y, z) = (y * c - z * s, y * s + z * c);
+    }
+    if t.rz != 0.0 {
+        let (s, c) = t.rz.to_radians().sin_cos();
+        (x, y) = (x * c - y * s, x * s + y * c);
+    }
+    if t.ry != 0.0 {
+        let (s, c) = t.ry.to_radians().sin_cos();
+        (x, z) = (x * c + z * s, -x * s + z * c);
+    }
+    [x + px, y + py + t.dy, z + pz]
 }
 impl Raster {
     fn posed(&self, p: [f32; 3]) -> [f32; 3] {
-        let Some(t) = self.xform else {
-            return p;
-        };
-        let [px, py, pz] = t.pivot;
-        let (mut x, mut y, mut z) = (p[0] - px, p[1] - py, p[2] - pz);
-        if t.rx != 0.0 {
-            let (s, c) = t.rx.to_radians().sin_cos();
-            (y, z) = (y * c - z * s, y * s + z * c);
-        }
-        if t.ry != 0.0 {
-            let (s, c) = t.ry.to_radians().sin_cos();
-            (x, z) = (x * c + z * s, -x * s + z * c);
-        }
-        [x + px, y + py, z + pz]
+        turn(self.whole, turn(self.xform, p))
     }
     fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let (s, c) = self.camera.yaw.to_radians().sin_cos();
@@ -285,6 +319,7 @@ pub fn render_posed(
         depth: vec![f32::INFINITY; (width * height) as usize],
         camera,
         xform: None,
+        whole: pose.whole(),
     };
     let normalized = horizon_core::player_texture::process_legacy_skin(
         skin.width(),

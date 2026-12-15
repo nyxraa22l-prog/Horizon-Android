@@ -25,6 +25,9 @@ pub(super) enum CloudAction {
     Upload,
     Cape(usize),
 }
+const FRONT_YAW: f32 = 335.0;
+const FRONT_PITCH: f32 = -8.0;
+
 pub(super) struct Wardrobe {
     pub root: PathBuf,
     default_skin: PathBuf,
@@ -43,6 +46,13 @@ pub(super) struct Wardrobe {
     walk_start: Option<std::time::Instant>,
     walk_t: f32,
     born: std::time::Instant,
+    last_tick: std::time::Instant,
+    last_touch: std::time::Instant,
+    last_move: std::time::Instant,
+    last_render: std::time::Instant,
+    yaw_vel: f32,
+    action: Option<(u32, f32)>,
+    next_action: f32,
     rect: [f32; 4],
     fingers: std::collections::BTreeMap<u64, [f32; 2]>,
     note: String,
@@ -80,6 +90,13 @@ impl Wardrobe {
             walk_start: None,
             walk_t: 0.0,
             born: std::time::Instant::now(),
+            last_tick: std::time::Instant::now(),
+            last_touch: std::time::Instant::now(),
+            last_move: std::time::Instant::now(),
+            last_render: std::time::Instant::now(),
+            yaw_vel: 0.0,
+            action: None,
+            next_action: 6.0,
             rect: [0.0; 4],
             view: [0.0; 3],
             fingers: Default::default(),
@@ -146,7 +163,7 @@ impl Wardrobe {
             match result {
                 Ok((cache, activated_cape)) => {
                     let selection = self.library.selections.entry(self.key.clone()).or_default();
-                    if selection.skin.is_none() {
+                    if selection.skin.is_none() && !selection.model_manual {
                         selection.model = if cache.slim {
                             Model::Slim
                         } else {
@@ -224,17 +241,25 @@ impl Wardrobe {
         .into();
         self.save();
     }
-    pub fn model(&mut self) {
+    /// Picks the arm model by hand ("Steve" classic or "Alex" slim).
+    pub fn set_model(&mut self, slim: bool) {
         if self.damaged || crate::documents::busy() {
+            self.note = "Tunggu sebentar, masih sibuk.".into();
             return;
         }
         let selection = self.library.selections.entry(self.key.clone()).or_default();
-        selection.model = if selection.model == Model::Classic {
-            Model::Slim
-        } else {
-            Model::Classic
-        };
+        selection.model = if slim { Model::Slim } else { Model::Classic };
+        selection.model_manual = true;
+        self.selection_changed_at = Some(std::time::Instant::now());
         self.save();
+    }
+    pub fn model(&mut self) {
+        let slim = self
+            .library
+            .selections
+            .get(&self.key)
+            .is_some_and(|s| s.model == Model::Classic);
+        self.set_model(slim);
     }
     pub fn hide_cape(&mut self) {
         if self.damaged || crate::documents::busy() {
@@ -458,7 +483,7 @@ impl Wardrobe {
     pub fn walk_offset(&self) -> f32 {
         (1.0 - self.walk_t).clamp(0.0, 1.0)
     }
-    /// Advances the idle / walk-in animation; re-rasterises only when the pose changes.
+    /// Advances walk-in, idle and random actions; re-rasterises only when something moved.
     pub fn tick(&mut self, home: bool) {
         use horizon_client::ui_theme::motion;
         if motion::reduced_motion() {
@@ -472,10 +497,38 @@ impl Wardrobe {
             return;
         }
         let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_tick).as_secs_f32().min(0.1);
+        self.last_tick = now;
+        let touching = !self.fingers.is_empty();
+        let ease = |x: f32| {
+            let x = x.clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        // Spin with inertia, then swing back to face the front after a short rest.
+        let mut cam_changed = false;
+        if !touching && !self.capes {
+            if self.yaw_vel.abs() > 4.0 {
+                self.camera.rotate(self.yaw_vel * dt, 0.0);
+                self.yaw_vel *= (-3.0 * dt).exp();
+                cam_changed = true;
+            } else {
+                self.yaw_vel = 0.0;
+                if now.duration_since(self.last_touch).as_secs_f32() > 2.0 {
+                    let k = 1.0 - (-5.0 * dt).exp();
+                    let d = (FRONT_YAW - self.camera.yaw + 540.0).rem_euclid(360.0) - 180.0;
+                    let dp = FRONT_PITCH - self.camera.pitch;
+                    if d.abs() > 0.3 || dp.abs() > 0.3 {
+                        self.camera.rotate(d * k, dp * k);
+                        cam_changed = true;
+                    }
+                }
+            }
+        }
+        let front_off = ((FRONT_YAW - self.camera.yaw + 540.0).rem_euclid(360.0) - 180.0).abs();
         if home && self.walk_start.is_none() && self.walk_t < 1.0 {
             self.walk_start = Some(now);
         }
-        let q = |v: f32| (v / 2.0).round() * 2.0;
+        let t = now.duration_since(self.born).as_secs_f32();
         let mut pose = preview::Pose::default();
         let mut yaw = None;
         let walking = if self.walk_t < 1.0 { self.walk_start } else { None };
@@ -483,19 +536,84 @@ impl Wardrobe {
             let p = (now.duration_since(start).as_secs_f32() / 2.4).clamp(0.0, 1.0);
             self.walk_t = p;
             let phase = p * 2.4 * 1.8 * std::f32::consts::TAU;
-            let settle = ((1.0 - p) * 6.0).min(1.0);
-            pose.arm_swing = q(32.0 * phase.sin() * settle);
-            pose.leg_swing = q(30.0 * phase.sin() * settle);
-            let s = p * p * (3.0 - 2.0 * p);
-            yaw = Some(-85.0 + 60.0 * s);
+            let settle = ease((1.0 - p) * 5.0).min(ease(p * 8.0));
+            let s = phase.sin() * settle;
+            pose.arm_r = 32.0 * s;
+            pose.arm_l = -32.0 * s;
+            pose.leg_r = -30.0 * s;
+            pose.leg_l = 30.0 * s;
+            pose.bob = 0.6 * s.abs();
+            pose.body_yaw = 5.0 * s;
+            pose.head_yaw = -4.0 * s;
+            yaw = Some(-85.0 + 60.0 * ease(p));
         } else {
-            let t = now.duration_since(self.born).as_secs_f32();
-            pose.arm_swing = q(4.0 * (t * 2.1).sin());
-            pose.head_yaw = q(9.0 * (t * 0.7).sin());
+            let breath = (t * 1.7).sin();
+            let sway = (t * 1.3).sin();
+            pose.bob = 0.18 * breath;
+            pose.lift_r = 3.0 + 1.5 * breath;
+            pose.lift_l = 3.0 + 1.5 * breath;
+            pose.arm_r = 2.5 * sway;
+            pose.arm_l = -2.5 * sway;
+            pose.body_yaw = 3.0 * (t * 0.5).sin();
+            pose.head_yaw = 12.0 * (t * 0.7).sin() - pose.body_yaw * 0.5;
+            pose.head_pitch = 3.0 * (t * 0.9).sin();
+            // Random action every 8-14 s, only while the character faces the front.
+            if self.action.is_none() && t >= self.next_action && !touching && front_off < 20.0 {
+                self.action = Some((((t * 1000.0) as u32) % 3, t));
+            }
+            if let Some((kind, start)) = self.action {
+                let dur = 2.6_f32;
+                let u = t - start;
+                if touching || front_off > 35.0 || u >= dur {
+                    self.action = None;
+                    self.next_action = t + 8.0 + (t * 37.0) % 6.0;
+                } else {
+                    let e = ease(u / 0.4) * ease((dur - u) / 0.4);
+                    match kind {
+                        0 => {
+                            pose.lift_r += 150.0 * e + 14.0 * (t * 9.0).sin() * e;
+                            pose.head_yaw -= 8.0 * e;
+                        }
+                        1 => {
+                            pose.lift_r += 170.0 * e;
+                            pose.lift_l += 170.0 * e;
+                            pose.head_pitch -= 12.0 * e;
+                            pose.bob += 0.7 * e;
+                        }
+                        _ => {
+                            pose.head_yaw += 65.0 * e;
+                            pose.body_yaw += 22.0 * e;
+                        }
+                    }
+                }
+            }
         }
-        if pose != self.pose || yaw != self.walk_yaw {
+        let old = &self.pose;
+        let diff = [
+            pose.head_yaw - old.head_yaw,
+            pose.head_pitch - old.head_pitch,
+            pose.body_yaw - old.body_yaw,
+            (pose.bob - old.bob) * 5.0,
+            pose.arm_r - old.arm_r,
+            pose.arm_l - old.arm_l,
+            pose.lift_r - old.lift_r,
+            pose.lift_l - old.lift_l,
+            pose.leg_r - old.leg_r,
+            pose.leg_l - old.leg_l,
+        ]
+        .iter()
+        .fold(0.0_f32, |m, v| m.max(v.abs()));
+        let yaw_moved = match (yaw, self.walk_yaw) {
+            (Some(a), Some(b)) => (a - b).abs() > 0.3,
+            (None, None) => false,
+            _ => true,
+        };
+        if (diff > 0.4 || yaw_moved || cam_changed)
+            && now.duration_since(self.last_render).as_millis() >= 28
+        {
             self.pose = pose;
             self.walk_yaw = yaw;
+            self.last_render = now;
             self.rerender();
         }
     }
@@ -553,6 +671,9 @@ impl Wardrobe {
             let [x, y, w, h] = self.rect;
             if point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h {
                 self.fingers.insert(touch.id, point);
+                self.last_touch = std::time::Instant::now();
+                self.last_move = self.last_touch;
+                self.yaw_vel = 0.0;
                 return true;
             }
             return false;
@@ -562,6 +683,11 @@ impl Wardrobe {
         };
         if matches!(touch.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             self.fingers.remove(&touch.id);
+            let now = std::time::Instant::now();
+            if now.duration_since(self.last_move).as_millis() > 90 {
+                self.yaw_vel = 0.0;
+            }
+            self.last_touch = now;
             return true;
         }
         if let Some(other) = self
@@ -577,7 +703,14 @@ impl Wardrobe {
             }
         } else {
             // Horizontal & vertical drag matches user finger direction in both front and back views
+            let before = self.camera.yaw;
             self.camera.drag(point[0] - old[0], point[1] - old[1]);
+            let now = std::time::Instant::now();
+            let moved = (self.camera.yaw - before + 540.0).rem_euclid(360.0) - 180.0;
+            let dt = now.duration_since(self.last_move).as_secs_f32().max(0.008);
+            self.yaw_vel = (0.5 * self.yaw_vel + 0.5 * moved / dt).clamp(-900.0, 900.0);
+            self.last_move = now;
+            self.last_touch = now;
         }
         self.fingers.insert(touch.id, point);
         self.rerender();
@@ -687,13 +820,22 @@ impl Wardrobe {
                 !selection.hide_cape,
             );
         } else {
+            let half = mid[2] / 2.0;
             button(
                 ui,
                 targets,
-                mid,
-                if model == Model::Slim { "Slim" } else { "Klasik" },
-                Action::WardrobeModel,
-                false,
+                [mid[0], mid[1], half - 2.0, mid[3]],
+                "Steve",
+                Action::WardrobeModelSet(false),
+                model == Model::Classic,
+            );
+            button(
+                ui,
+                targets,
+                [mid[0] + half + 2.0, mid[1], half - 2.0, mid[3]],
+                "Alex",
+                Action::WardrobeModelSet(true),
+                model == Model::Slim,
             );
         }
 

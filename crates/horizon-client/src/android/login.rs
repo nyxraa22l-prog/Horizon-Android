@@ -595,10 +595,61 @@ impl Login {
             } else {
                 offline_name
             };
+            // Left: the active account as a card; right: the saved accounts.
+            let lw = if w >= 440.0 { (w * 0.32).clamp(150.0, 200.0) } else { 0.0 };
+            let rx = x + 20.0 + if lw > 0.0 { lw + 12.0 } else { 0.0 };
+            let rw = x + w - 20.0 - rx;
+            if lw > 0.0 {
+                let active_name = self
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| offline_label.to_owned());
+                let provider = if self.profile.is_some() {
+                    self.provider_name().to_owned()
+                } else {
+                    "Offline".to_owned()
+                };
+                ui.rounded(x + 20.0, content_y, lw, content_h, 12.0, login_surface());
+                ui.stroke_rounded(x + 20.0, content_y, lw, content_h, 12.0, 1.5, login_accent());
+                let avatar = (lw - 70.0).clamp(48.0, 72.0);
+                let ax = x + 20.0 + (lw - avatar) * 0.5;
+                ui.avatar_head_2d(ax, content_y + 14.0, avatar, &active_name);
+                let name = ui.fit_text(Face::SemiBold, 15.0, &active_name, lw - 20.0);
+                ui.centered_fit(
+                    Face::SemiBold,
+                    15.0,
+                    [x + 30.0, content_y + avatar + 22.0, lw - 20.0, 22.0],
+                    login_text(),
+                    &name,
+                );
+                let chip_w = (ui.measure(Face::Medium, 11.0, &provider) + 20.0).min(lw - 20.0);
+                let chip_x = x + 20.0 + (lw - chip_w) * 0.5;
+                let chip_y = content_y + avatar + 50.0;
+                ui.rounded(chip_x, chip_y, chip_w, 20.0, 10.0, login_accent());
+                ui.centered_fit(
+                    Face::Medium,
+                    11.0,
+                    [chip_x, chip_y, chip_w, 20.0],
+                    login_surface(),
+                    &provider,
+                );
+                let status = if self.profile.is_none() || self.signed_in {
+                    "Sedang dipakai"
+                } else {
+                    "Perlu masuk lagi"
+                };
+                ui.centered_fit(
+                    Face::Regular,
+                    11.5,
+                    [x + 30.0, chip_y + 26.0, lw - 20.0, 18.0],
+                    login_muted(),
+                    status,
+                );
+            }
             self.account_row(
                 ui,
                 targets,
-                [x + 20.0, content_y, w - 40.0, row_h],
+                [rx, content_y, rw, row_h],
                 offline_label,
                 "Offline profile",
                 offline_current,
@@ -622,7 +673,7 @@ impl Login {
                 self.account_row(
                     ui,
                     targets,
-                    [x + 20.0, cy, w - 40.0, row_h],
+                    [rx, cy, rw, row_h],
                     &account.name,
                     detail,
                     current,

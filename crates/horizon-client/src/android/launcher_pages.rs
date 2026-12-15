@@ -326,6 +326,7 @@ pub(super) enum Action {
     WardrobeActivateCape(usize),
     WardrobeUseCloud,
     WardrobeModel,
+    WardrobeModelSet(bool),
     WardrobeRotate(i8),
     WardrobeZoom(bool),
     WardrobeHideCape,
@@ -7477,6 +7478,7 @@ impl Launcher {
             ),
             Some(Action::WardrobeUseCloud) => self.wardrobe.use_cloud(),
             Some(Action::WardrobeModel) => self.wardrobe.model(),
+            Some(Action::WardrobeModelSet(slim)) => self.wardrobe.set_model(slim),
             Some(Action::WardrobeRotate(direction)) => {
                 self.wardrobe.camera.rotate(-direction as f32 * 25.0, 0.0);
                 self.wardrobe.preview();
