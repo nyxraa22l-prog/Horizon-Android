@@ -758,7 +758,7 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn('"Send Key (Keyboard / Mouse / Action)"', touch_ui)
 
         # 5. Homepage shows selected Renderer mode and downloaded version Changelogs
-        self.assertIn("Renderer: {}", launcher_pages)
+        self.assertIn("Action::Renderer", launcher_pages)
         self.assertIn("Minecraft 26.3 • Profile {} • {}", launcher_pages)
 
         # 6. Duplicate control preset name confirmation dialog (Save to replace or Cancel)
@@ -868,7 +868,7 @@ class LauncherOverhaulTests(unittest.TestCase):
         updater_rs = _read_repo_file("crates/horizon-client/src/android/updater.rs")
         self.assertIn('CURRENT_VERSION: &str = "1.0.2"', updater_rs)
         ui_theme_rs = _read_repo_file("crates/horizon-client/src/ui_theme.rs")
-        self.assertIn("PIXEL_MEDIUM", ui_theme_rs)
+        self.assertIn("GEIST_MEDIUM", ui_theme_rs)
         self.assertIn("release_launcher_caches", ui_theme_rs)
         self.assertIn("LumiNyx Launcher", launcher_pages)
         self.assertIn("https://discord.gg/CjyWBu2mC7", launcher_pages)
@@ -1093,7 +1093,7 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("draw_compiler_page", lp_rs)
         self.assertIn("Action::ModSource", lp_rs)
         self.assertIn("if page == Page::Shaders {", lp_rs)
-        self.assertIn("Page {page_num} of {total_pages}", lp_rs)
+        self.assertIn("Halaman {page_num}/{total_pages}", lp_rs)
 
         shader_pkg = (ROOT / "crates/horizon-shader-api/src/package.rs").read_text(encoding="utf-8")
         self.assertIn("pub const BUILTIN_SHADERS: [(&str, &str, &str, u64); 10]", shader_pkg)
@@ -1187,9 +1187,9 @@ class LauncherOverhaulTests(unittest.TestCase):
         theme_lib = _read_repo_file("crates/horizon-theme/src/lib.rs")
         self.assertIn('pub const FONT: &str = "Bricolage Grotesque";', theme_lib)
         ui_theme = _read_repo_file("crates/horizon-client/src/ui_theme.rs")
-        self.assertIn("f(horizon_theme::fonts::PIXEL_MEDIUM)", ui_theme)
-        self.assertIn("f(horizon_theme::fonts::PIXEL_SEMIBOLD)", ui_theme)
-        self.assertIn("f(horizon_theme::fonts::PIXEL_BOLD)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_REGULAR)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_MEDIUM)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_SEMIBOLD)", ui_theme)
         self.assertIn("let t = motion::ambient_time();", ui_theme)
         lp_rs = _read_repo_file("crates/horizon-client/src/android/launcher_pages.rs")
         self.assertIn("let radius = (h * 0.22).clamp(6.0, 10.0);", lp_rs)
@@ -1349,9 +1349,9 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("pub const GOOGLE_SANS_BOLD: &[u8]", theme_lib)
 
         ui_theme = _read_repo_file("crates/horizon-client/src/ui_theme.rs")
-        self.assertIn("f(horizon_theme::fonts::PIXEL_MEDIUM)", ui_theme)
-        self.assertIn("f(horizon_theme::fonts::PIXEL_SEMIBOLD)", ui_theme)
-        self.assertIn("f(horizon_theme::fonts::PIXEL_BOLD)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_REGULAR)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_MEDIUM)", ui_theme)
+        self.assertIn("f(horizon_theme::fonts::GEIST_SEMIBOLD)", ui_theme)
         self.assertIn("pub fn m3_tonal_card(", ui_theme)
 
         # 2. Verify True Compiler & Full 10-File horizon-mixins Bundle Generation + Unified .hmod (#5865) + Native .so Builder

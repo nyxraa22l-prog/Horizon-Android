@@ -822,6 +822,45 @@ enum SettingControl<'a> {
     },
 }
 
+/// Small floating pill button with a centred label.
+fn floating_pill(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    rect: [f32; 4],
+    label: &str,
+    action: Action,
+) {
+    let [x, y, w, h] = rect;
+    ui.rounded(x, y, w, h, h * 0.5, my3_surface());
+    ui.stroke_rounded(x, y, w, h, h * 0.5, 1.0, my3_border());
+    let fitted = ui.fit_text(Face::Medium, 11.0, label, w - 8.0);
+    let text_w = ui.measure(Face::Medium, 11.0, &fitted);
+    ui.text(
+        Face::Medium,
+        11.0,
+        x + (w - text_w) * 0.5,
+        y + (h - 16.0) * 0.5,
+        my3_text(),
+        &fitted,
+    );
+    targets.push((rect, action));
+}
+
+/// Small round floating button with one icon.
+fn floating_icon(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    rect: [f32; 4],
+    icon: Icon,
+    action: Action,
+) {
+    let [x, y, w, h] = rect;
+    ui.rounded(x, y, w, h, h * 0.5, my3_surface());
+    ui.stroke_rounded(x, y, w, h, h * 0.5, 1.0, my3_border());
+    ui.icon(icon, x + (w - 14.0) * 0.5, y + (h - 14.0) * 0.5, 14.0, my3_text());
+    targets.push((rect, action));
+}
+
 fn page_icon(page: Page) -> Icon {
     match page {
         Page::Play => Icon::Play,
@@ -1292,106 +1331,40 @@ impl Launcher {
         let active_th = horizon_client::ui_theme::active_theme();
         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
 
-        // ---- Top Header Bar (brand lockup ... account pill) ----
-        if !luminyx_logo(&mut ui, 16.0, 10.0, 32.0) {
-            ui.horizon_logo(18.0, 12.0, 28.0);
-        }
+        // ---- Floating navigation pills at the top ----
         let account_name = self
             .login
             .profile
             .clone()
             .unwrap_or_else(|| self.catalog.config.name.clone());
-        let account_text_w = ui.measure(Face::Medium, 13.5, &account_name).min(136.0);
-        let max_pill_w = (w - 196.0).clamp(104.0, 204.0);
-        let pill_w = (account_text_w + 64.0).clamp(104.0, max_pill_w);
-        let pill_x = (w - 14.0 - pill_w).max(140.0);
-        let pill_y = 8.0;
-        let pill_h = 42.0;
-
-        let eq_btn_rect = [(pill_x - 48.0).max(92.0), pill_y, 42.0, pill_h];
-        ui.rounded(
-            eq_btn_rect[0],
-            eq_btn_rect[1],
-            eq_btn_rect[2],
-            eq_btn_rect[3],
-            7.0,
-            my3_surface(),
-        );
-        ui.stroke_rounded(
-            eq_btn_rect[0],
-            eq_btn_rect[1],
-            eq_btn_rect[2],
-            eq_btn_rect[3],
-            7.0,
-            2.0,
-            my3_border(),
-        );
-        ui.icon(
-            Icon::MenuEquals,
-            eq_btn_rect[0] + 12.0,
-            eq_btn_rect[1] + 12.0,
-            18.0,
-            my3_accent(),
-        );
-        self.targets.push((eq_btn_rect, Action::OpenControlEditor));
-
-        let brand_w = (eq_btn_rect[0] - 66.0).max(70.0);
-        ui.text(Face::SemiBold, 16.0, 54.0, 10.0, my3_text(), "LumiNyx");
-        let version_line = format!("Launcher {}", crate::backend::VERSION);
-        let fitted_version = ui.fit_text(Face::Regular, 11.0, &version_line, brand_w);
-        ui.text(
-            Face::Regular,
-            11.0,
-            54.0,
-            30.0,
-            my3_muted(),
-            &fitted_version,
-        );
-
-        // Top-right Account Selector with avatar head, username, and chevron.
-        ui.rounded(pill_x, pill_y, pill_w, pill_h, 8.0, my3_surface());
-        ui.stroke_rounded(pill_x, pill_y, pill_w, pill_h, 8.0, 2.0, my3_border());
-        ui.avatar_head_2d(pill_x + 7.0, pill_y + 7.0, 28.0, &account_name);
-        if self.login.signed_in {
-            ui.rounded(pill_x + 27.0, pill_y + 27.0, 9.0, 9.0, 4.5, my3_bg());
-            ui.rounded(
-                pill_x + 28.0,
-                pill_y + 28.0,
-                7.0,
-                7.0,
-                3.5,
-                color::hex(0x59D98E, 255),
-            );
+        let nav_y = 8.0;
+        let nav_h = 30.0;
+        let nav_gap = 5.0;
+        let mut nav_widths: Vec<f32> = Page::ALL
+            .iter()
+            .map(|p| ui.measure(Face::SemiBold, 11.0, p.name()) + 24.0)
+            .collect();
+        let gaps = nav_gap * (Page::ALL.len() as f32 - 1.0);
+        let natural: f32 = nav_widths.iter().sum();
+        let room = (w - 16.0 - gaps).max(160.0);
+        if natural > room {
+            for width in &mut nav_widths {
+                *width *= room / natural;
+            }
         }
-        let fitted_acct = ui.fit_text(Face::Medium, 13.5, &account_name, pill_w - 64.0);
-        ui.text(
-            Face::Medium,
-            13.5,
-            pill_x + 40.0,
-            pill_y + 11.0,
-            my3_text(),
-            &fitted_acct,
-        );
-        ui.icon(
-            Icon::ChevronDown,
-            pill_x + pill_w - 22.0,
-            pill_y + 15.0,
-            12.0,
-            my3_muted(),
-        );
-        self.targets
-            .push(([pill_x, pill_y, pill_w, pill_h], Action::Account));
-
-        // ---- Bottom navigation bar + spring active indicator ----
-        let nav_bar_h = 46.0;
-        let nav_bar_y = h - nav_bar_h - 6.0;
-        let nav_step = (w - 24.0) / Page::ALL.len() as f32;
-        let nav_w = (nav_step - 4.0).max(24.0);
+        let mut nav_x = (w - nav_widths.iter().sum::<f32>() - gaps) * 0.5;
+        let nav_rects: Vec<[f32; 4]> = nav_widths
+            .iter()
+            .map(|width| {
+                let rect = [nav_x, nav_y, *width, nav_h];
+                nav_x += *width + nav_gap;
+                rect
+            })
+            .collect();
         let selected_idx = Page::ALL
             .iter()
             .position(|p| *p == self.catalog.page)
             .unwrap_or(0);
-        let target_nav_x = 12.0 + selected_idx as f32 * nav_step + 2.0;
         let has_any_modal = self.catalog.project_modal.is_some()
             || self.catalog.fm_modal.is_some()
             || self.chooser.is_some()
@@ -1400,57 +1373,39 @@ impl Launcher {
         self.anim.step(
             self.catalog.page,
             self.catalog.settings_category,
-            target_nav_x,
+            nav_rects[selected_idx][0],
             has_any_modal,
             self.catalog.sections,
         );
-        ui.rounded(8.0, nav_bar_y, w - 16.0, nav_bar_h, 23.0, my3_surface());
-        ui.stroke_rounded(8.0, nav_bar_y, w - 16.0, nav_bar_h, 23.0, 1.5, my3_border());
-        let vel_stretch = (self.anim.nav_pill_vel.abs() * 0.012).clamp(0.0, 4.5);
+        for rect in &nav_rects {
+            ui.rounded(rect[0], rect[1], rect[2], rect[3], 15.0, my3_surface());
+            ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], 15.0, 1.0, my3_border());
+        }
         // `nav_pill_y` holds the indicator's position along the bar.
-        let pill_x_pos = self.anim.nav_pill_y - vel_stretch * 0.5;
         ui.rounded(
-            pill_x_pos,
-            nav_bar_y + 4.0,
-            nav_w + vel_stretch,
-            nav_bar_h - 8.0,
-            19.0,
-            my3_nav_active(),
-        );
-        ui.stroke_rounded(
-            pill_x_pos,
-            nav_bar_y + 4.0,
-            nav_w + vel_stretch,
-            nav_bar_h - 8.0,
-            19.0,
-            1.5,
+            self.anim.nav_pill_y,
+            nav_y,
+            nav_widths[selected_idx],
+            nav_h,
+            15.0,
             my3_accent(),
         );
         for (i, page) in Page::ALL.iter().enumerate() {
-            let nx = 12.0 + i as f32 * nav_step + 2.0;
+            let rect = nav_rects[i];
             let selected = *page == self.catalog.page;
-            let ic_col = if selected { my3_accent() } else { my3_muted() };
-            let fg = if selected { my3_text() } else { my3_muted() };
-            ui.icon(
-                page_icon(*page),
-                nx + (nav_w - 15.0) * 0.5,
-                nav_bar_y + 8.0,
-                15.0,
-                ic_col,
-            );
             let face = if selected { Face::SemiBold } else { Face::Medium };
-            let label = ui.fit_text(face, 10.5, page.name(), nav_w - 4.0);
-            let label_w = ui.measure(face, 10.5, &label);
+            let fg = if selected { my3_on_accent() } else { my3_text() };
+            let label = ui.fit_text(face, 11.0, page.name(), rect[2] - 6.0);
+            let label_w = ui.measure(face, 11.0, &label);
             ui.text(
                 face,
-                10.5,
-                nx + (nav_w - label_w) * 0.5,
-                nav_bar_y + 25.0,
+                11.0,
+                rect[0] + (rect[2] - label_w) * 0.5,
+                rect[1] + 7.0,
                 fg,
                 &label,
             );
-            self.targets
-                .push(([nx, nav_bar_y, nav_w, nav_bar_h], Action::Page(*page)));
+            self.targets.push((rect, Action::Page(*page)));
         }
 
         // ---- Main Content Area above the navigation bar ----
@@ -1459,9 +1414,9 @@ impl Launcher {
         let content_w = (w - content_gap * 2.0).max(160.0);
         let compact = content_w < 430.0;
         let page = self.catalog.page;
-        // Pages lay themselves out in the space above the bar; modals use the whole screen.
+        // Pages lay themselves out above the account row; modals use the whole screen.
         let full_h = h;
-        let h = nav_bar_y - 2.0;
+        let h = full_h - 46.0;
         ui.h = h;
         let slide_y = self.anim.page_slide * 0.35;
         ui.set_stagger_transition(self.anim.page_fade, content_x, 52.0);
@@ -1592,138 +1547,163 @@ impl Launcher {
                     Action::CancelInstall,
                 );
             } else {
-                let game_home = self.catalog.config.game_home(&self.home);
-                let touch_cfg = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
-                );
-                // Centered home: logo, name, play button, configuration chips.
-                let top = 58.0 + slide_y;
-                let status_room = if self.error.is_some() || !self.catalog.status.is_empty() {
-                    40.0
+                // Home: title in the middle, skin on the left, Play floating at the bottom.
+                let center_x = w * 0.5;
+                let is_custom = self.catalog.config.theme.background_mode
+                    == horizon_client::ui_theme::BackgroundMode::Custom;
+                let bg_label = if is_custom {
+                    "Ganti background"
                 } else {
-                    4.0
+                    "Unggah background"
                 };
-                let avail = (h - top - status_room).max(150.0);
-                let logo = (avail - 134.0).clamp(36.0, 72.0);
-                let block_h = logo + 134.0;
-                let mut cy = top + ((avail - block_h) * 0.5).max(0.0);
-                let center_x = content_x + content_w * 0.5;
-                if !luminyx_logo(&mut ui, center_x - logo * 0.5, cy, logo) {
-                    ui.horizon_logo(center_x - logo * 0.5, cy, logo);
-                }
-                cy += logo + 4.0;
-                let title = "LumiNyx Launcher";
-                let title_w = ui.measure(Face::SemiBold, 20.5, title);
-                ui.text(Face::SemiBold, 20.5, center_x - title_w * 0.5, cy, my3_text(), title);
-                cy += 28.0;
-                let sub = ui.fit_text(
-                    Face::Regular,
-                    12.0,
-                    &format!(
-                        "Minecraft 26.3 • Profile {} • {}",
-                        self.catalog.config.profile + 1,
-                        self.catalog.config.renderer.label()
-                    ),
-                    content_w,
+                let bg_w = ui.measure(Face::Medium, 11.0, bg_label) + 26.0;
+                floating_pill(
+                    &mut ui,
+                    &mut self.targets,
+                    [w - bg_w - 12.0, 46.0, bg_w, 30.0],
+                    bg_label,
+                    Action::SetThemeBackgroundMode(horizon_client::ui_theme::BackgroundMode::Custom),
                 );
-                let sub_w = ui.measure(Face::Regular, 12.0, &sub);
-                ui.text(Face::Regular, 12.0, center_x - sub_w * 0.5, cy, my3_muted(), &sub);
-                cy += 22.0;
+
+                let title = "LumiNyx Launcher";
+                let title_size = if compact { 22.0 } else { 27.0 };
+                let title_w = ui.measure(Face::SemiBold, title_size, title);
+                let title_y = (full_h * 0.40 + slide_y).max(84.0);
+                ui.text(
+                    Face::SemiBold,
+                    title_size,
+                    center_x - title_w * 0.5,
+                    title_y,
+                    my3_text(),
+                    title,
+                );
+
+                if w >= 620.0 {
+                    let skin_h = (full_h * 0.42).clamp(120.0, 180.0);
+                    let skin_w = skin_h * 0.8;
+                    let bob = (horizon_client::ui_theme::motion::ambient_time() * 1.75).sin() * 3.0;
+                    let skin_x = 36.0;
+                    let skin_y = full_h - 56.0 - skin_h;
+                    self.wardrobe
+                        .draw_character(&mut ui, skin_x, skin_y + bob, skin_w, skin_h);
+                    self.targets
+                        .push(([skin_x, skin_y, skin_w, skin_h], Action::Page(Page::Skins)));
+                }
 
                 let is_launching = self.launching || self.session_worker.is_some();
-                let split_total_w = (content_w * 0.5).clamp(240.0, 320.0).min(content_w);
-                let split_x = center_x - split_total_w * 0.5;
-                let split_y = cy;
-                let split_h = 44.0;
-                if is_launching && installed {
-                    ui.rounded(split_x, split_y, split_total_w, split_h, 12.0, my3_accent_soft());
-                    ui.stroke_rounded(split_x, split_y, split_total_w, split_h, 12.0, 1.5, my3_accent());
-                    ui.m3_wavy_circular_spinner(
-                        split_x + 22.0,
-                        split_y + 16.0,
-                        7.0,
-                        self.anim.shimmer_phase,
-                    );
-                    ui.m3_wavy_progress(
-                        split_x + 12.0,
-                        split_y + 32.0,
-                        (split_total_w - 24.0).max(40.0),
-                        5.5,
-                        0.68,
-                        self.anim.shimmer_phase,
-                        false,
-                    );
-                    ui.centered_fit(
-                        Face::SemiBold,
-                        14.0,
-                        [split_x + 34.0, split_y + 3.0, split_total_w - 44.0, 24.0],
-                        my3_text(),
-                        "Launching...",
-                    );
+                let play_w = if installed {
+                    168.0
+                } else if compact {
+                    200.0
                 } else {
-                    let play_label = if installed {
-                        "Play Minecraft 26.3"
-                    } else if self.error.is_some() {
-                        "Retry installation"
-                    } else {
-                        "Download Minecraft 26.3"
-                    };
-                    let prof_label = format!("Profile {} v", self.catalog.config.profile + 1);
-                    let (lead_r, trail_r) = ui.m3_split_button(
-                        split_x,
-                        split_y,
-                        split_total_w,
-                        split_h,
-                        Some(Icon::Play),
-                        play_label,
-                        &prof_label,
-                        true,
-                    );
-                    self.targets.push((lead_r, Action::Play));
-                    self.targets.push((trail_r, Action::Profile));
-                }
-
-                cy += split_h + 10.0;
-
-                let renderer_tag = format!("Renderer: {}", self.catalog.config.renderer.label());
-                let fps_tag = if self.catalog.config.battery_perf_mode {
-                    "FPS: 60 Hz Battery".to_owned()
-                } else if self.catalog.config.max_fps_mode {
-                    "FPS: Max Uncapped (260)".to_owned()
-                } else {
-                    "FPS: 120 Hz Balanced".to_owned()
+                    240.0
                 };
-                let ctrl_tag = format!(
-                    "Controls: {} ({})",
-                    touch_cfg.control_style.label(),
-                    touch_cfg.preset_name
-                );
-                let chips = [
-                    (renderer_tag.as_str(), Action::Renderer, true, Icon::Monitor),
-                    (
-                        fps_tag.as_str(),
-                        Action::ToggleMaxFpsMode,
-                        self.catalog.config.max_fps_mode,
-                        Icon::Play,
-                    ),
-                    (
-                        ctrl_tag.as_str(),
-                        Action::SettingsCat(SettingsCategory::Controls),
-                        false,
-                        Icon::Gamepad,
-                    ),
-                ];
-                let max_chip = ((content_w - 16.0) / 3.0).max(60.0);
-                let mut widths = [0.0_f32; 3];
-                for (i, (lbl, ..)) in chips.iter().enumerate() {
-                    widths[i] = (ui.measure(Face::SemiBold, 11.2, lbl) + 36.0).min(max_chip);
+                let play_h = 40.0;
+                let play_x = center_x - play_w * 0.5;
+                let play_y = full_h - 66.0;
+                let play_label = if is_launching && installed {
+                    "Launching..."
+                } else if installed {
+                    "PLAY"
+                } else if self.error.is_some() {
+                    "Retry installation"
+                } else {
+                    "Download Minecraft 26.3"
+                };
+                // Soft breathing glow behind the Play button.
+                let glow = (horizon_client::ui_theme::motion::ambient_time() * 2.2).sin() * 0.5 + 0.5;
+                for ring in 1..=3 {
+                    let spread = ring as f32 * 2.5;
+                    ui.rounded(
+                        play_x - spread,
+                        play_y - spread,
+                        play_w + spread * 2.0,
+                        play_h + spread * 2.0,
+                        20.0 + spread,
+                        color::with_alpha(my3_accent(), 0.03 + 0.04 * glow),
+                    );
                 }
-                let mut chip_x = center_x - (widths.iter().sum::<f32>() + 16.0) * 0.5;
-                for (i, (lbl, act, hi, ic)) in chips.into_iter().enumerate() {
-                    let cr = [chip_x, cy, widths[i], 28.0];
-                    self.targets.push((cr, act));
-                    ui.m3_filter_chip(cr, lbl, hi, Some(ic));
-                    chip_x += widths[i] + 8.0;
+                ui.rounded(play_x, play_y, play_w, play_h, 20.0, my3_accent());
+                let text_w = ui.measure(Face::SemiBold, 14.0, play_label);
+                let icon_w = if installed && !is_launching { 18.0 } else { 0.0 };
+                let text_x = center_x - (text_w + icon_w) * 0.5;
+                if icon_w > 0.0 {
+                    ui.icon(Icon::Play, text_x, play_y + 13.0, 13.0, my3_on_accent());
+                }
+                ui.text(
+                    Face::SemiBold,
+                    14.0,
+                    text_x + icon_w,
+                    play_y + 11.0,
+                    my3_on_accent(),
+                    play_label,
+                );
+                if !(is_launching && installed) {
+                    self.targets
+                        .push(([play_x, play_y, play_w, play_h], Action::Play));
+                    let chev = [play_x + play_w + 8.0, play_y, play_h, play_h];
+                    ui.rounded(chev[0], chev[1], chev[2], chev[3], 20.0, my3_surface());
+                    ui.stroke_rounded(chev[0], chev[1], chev[2], chev[3], 20.0, 1.0, my3_border());
+                    ui.icon(Icon::ChevronDown, chev[0] + 13.0, chev[1] + 13.0, 14.0, my3_text());
+                    self.targets.push((chev, Action::Profile));
+                }
+                let sub = format!(
+                    "Minecraft 26.3 • Profile {} • {}",
+                    self.catalog.config.profile + 1,
+                    self.catalog.config.renderer.label()
+                );
+                let sub_w = ui.measure(Face::Regular, 10.0, &sub);
+                ui.text(
+                    Face::Regular,
+                    10.0,
+                    center_x - sub_w * 0.5,
+                    full_h - 20.0,
+                    my3_muted(),
+                    &sub,
+                );
+
+                // Quick chips in the bottom-right corner.
+                let renderer_tag = self.catalog.config.renderer.label().to_owned();
+                let fps_tag = if self.catalog.config.battery_perf_mode {
+                    "60 Hz"
+                } else if self.catalog.config.max_fps_mode {
+                    "Max FPS"
+                } else {
+                    "120 Hz"
+                };
+                let chips_y = full_h - 42.0;
+                let room_right = w - (play_x + play_w + play_h + 16.0) - 12.0;
+                let mut right = w - 12.0;
+                let quick = [right - 32.0, chips_y, 32.0, 30.0];
+                floating_icon(&mut ui, &mut self.targets, quick, Icon::MenuEquals, Action::OpenControlEditor);
+                right -= 38.0;
+                if room_right >= 108.0 {
+                    let pad = [right - 32.0, chips_y, 32.0, 30.0];
+                    floating_icon(
+                        &mut ui,
+                        &mut self.targets,
+                        pad,
+                        Icon::Gamepad,
+                        Action::SettingsCat(SettingsCategory::Controls),
+                    );
+                    right -= 38.0;
+                }
+                for (label, action) in [
+                    (fps_tag, Action::ToggleMaxFpsMode),
+                    (renderer_tag.as_str(), Action::Renderer),
+                ] {
+                    let chip_w = ui.measure(Face::Medium, 11.0, label) + 22.0;
+                    if right - chip_w < play_x + play_w + play_h + 16.0 {
+                        break;
+                    }
+                    floating_pill(
+                        &mut ui,
+                        &mut self.targets,
+                        [right - chip_w, chips_y, chip_w, 30.0],
+                        label,
+                        action,
+                    );
+                    right -= chip_w + 6.0;
                 }
             }
         } else if page == Page::Skins {
@@ -1738,110 +1718,103 @@ impl Launcher {
             self.list_view = Some(self.wardrobe.view);
             self.catalog.scroll = self.catalog.scroll.min(self.wardrobe.view[2]);
         } else if page.is_catalog() {
-            let header_y = 62.0 + slide_y;
-            ui.text(
-                Face::SemiBold,
-                19.0,
-                content_x,
-                header_y,
-                my3_text(),
-                if page == Page::Mods {
-                    "Mods"
-                } else if page == Page::Shaders {
-                    "Shader Packs"
-                } else {
-                    "Resource Packs"
-                },
-            );
+            // One toolbar row: source (shaders), search, search button, folder, import.
+            let tool_y = 48.0 + slide_y;
+            let tool_h = 30.0;
+            let gap = 6.0;
+            let mut tool_x = content_x;
             if page == Page::Shaders {
                 use crate::shader_catalog::Origin;
-                let seg_w = 104.0;
-                let group_x = content_x + content_w - seg_w * 2.0 - 3.0;
+                let seg_w = if compact { 66.0 } else { 80.0 };
                 for (i, origin) in [Origin::Horizon, Origin::Modrinth].into_iter().enumerate() {
-                    let rx = group_x + i as f32 * (seg_w + 3.0);
-                    let rect = [rx, header_y - 2.0, seg_w, 30.0];
+                    let rect = [tool_x, tool_y, seg_w, tool_h];
                     let active = self.catalog.config.shader_source == origin;
-                    ui.m3_connected_segment(
-                        rect,
-                        i,
-                        2,
-                        origin.source().label(),
-                        active,
-                        Some(Icon::Shaders),
-                    );
+                    ui.m3_connected_segment(rect, i, 2, origin.source().label(), active, None);
                     self.targets.push((rect, Action::ShaderSource(origin)));
+                    tool_x += seg_w + 2.0;
                 }
+                tool_x += gap - 2.0;
             }
-
-            // Search bar + Search button + Open folder / Import file pills
-            let search_y = 98.0 + slide_y;
-            let search_btn_w = 98.0;
-            let field_w = (content_w - search_btn_w - 8.0).max(120.0);
-            let search_hint = if page == Page::Mods {
-                "Search mods or paste .hmod HTTPS link..."
+            let kind = match page {
+                Page::Mods => horizon_client::content_files::Kind::Mods,
+                Page::Shaders => horizon_client::content_files::Kind::Shaders,
+                _ => horizon_client::content_files::Kind::Packs,
+            };
+            let search_btn_w = if page == Page::Mods
+                && self.catalog.query.trim().starts_with("https://")
+            {
+                96.0
             } else {
-                "Search catalog..."
+                58.0
+            };
+            let folder_w = if compact { 54.0 } else { 84.0 };
+            let import_w = if compact { 54.0 } else { 80.0 };
+            let field_w = (content_x + content_w
+                - tool_x
+                - search_btn_w
+                - folder_w
+                - import_w
+                - gap * 3.0)
+                .max(80.0);
+            let search_hint = if page == Page::Mods {
+                "Cari mod atau tempel link .hmod..."
+            } else {
+                "Cari..."
             };
             let search_rect = ui.text_field(
-                content_x,
-                search_y,
+                tool_x,
+                tool_y,
                 field_w,
-                36.0,
+                tool_h,
                 "",
                 &self.catalog.query,
                 search_hint,
                 self.catalog.editing == Some("search"),
             );
             self.targets.push((search_rect, Action::Field("search")));
-
+            let mut bx = tool_x + field_w + gap;
+            let search_label = if page == Page::Mods
+                && self.catalog.query.trim().starts_with("https://")
+            {
+                "Import .hmod"
+            } else {
+                "Cari"
+            };
             button(
                 &mut ui,
                 &mut self.targets,
-                [content_x + field_w + 8.0, search_y, search_btn_w, 36.0],
-                if page == Page::Mods && self.catalog.query.trim().starts_with("https://") {
-                    "Import .hmod"
-                } else {
-                    "Search"
-                },
+                [bx, tool_y, search_btn_w, tool_h],
+                search_label,
                 Action::Search,
                 true,
             );
-
-            let kind = match page {
-                Page::Mods => horizon_client::content_files::Kind::Mods,
-                Page::Shaders => horizon_client::content_files::Kind::Shaders,
-                _ => horizon_client::content_files::Kind::Packs,
-            };
-            let sub_y = 140.0 + slide_y;
+            bx += search_btn_w + gap;
             button(
                 &mut ui,
                 &mut self.targets,
-                [content_x, sub_y, 118.0, 36.0],
-                "Open folder",
+                [bx, tool_y, folder_w, tool_h],
+                if compact { "Folder" } else { "Buka folder" },
                 Action::OpenFolder(kind),
                 false,
             );
+            bx += folder_w + gap;
             button(
                 &mut ui,
                 &mut self.targets,
-                [content_x + 126.0, sub_y, 118.0, 36.0],
-                "Import file",
+                [bx, tool_y, import_w, tool_h],
+                if compact { "Import" } else { "Import file" },
                 Action::Import(kind),
                 false,
             );
-            if !compact {
-                let status_line = self.error.as_deref().unwrap_or(&self.catalog.status);
-                let fitted_status = ui.fit_text(
-                    Face::Regular,
-                    12.5,
-                    status_line,
-                    (content_w - 248.0).max(60.0),
-                );
+            let status_line = self.error.as_deref().unwrap_or(&self.catalog.status);
+            let has_status = !status_line.is_empty();
+            if has_status {
+                let fitted_status = ui.fit_text(Face::Regular, 10.0, status_line, content_w);
                 ui.text(
                     Face::Regular,
-                    12.5,
-                    content_x + 246.0,
-                    sub_y + 5.0,
+                    10.0,
+                    content_x,
+                    tool_y + tool_h + 3.0,
                     my3_muted(),
                     &fitted_status,
                 );
@@ -1907,19 +1880,16 @@ impl Launcher {
             let cat_end = page_end.saturating_sub(bundled.len()).min(catalog_rows.len());
             let page_catalog_rows = &catalog_rows[cat_start..cat_end];
 
-            let row_h = 82.0;
-            let row_count = page_bundled.len() + page_catalog_rows.len();
-            let top = 184.0 + slide_y;
-            let bottom = h - 50.0;
-            self.catalog.scroll = self
-                .catalog
-                .scroll
-                .clamp(0.0, (row_count as f32 * row_h - (bottom - top)).max(0.0));
-            self.list_view = Some([
-                top,
-                bottom,
-                (row_count as f32 * row_h - (bottom - top)).max(0.0),
-            ]);
+            let cols: usize = if content_w >= 560.0 { 2 } else { 1 };
+            let card_gap = 8.0;
+            let card_w = (content_w - card_gap * (cols as f32 - 1.0)) / cols as f32;
+            let row_h = 64.0;
+            let row_count = (page_bundled.len() + page_catalog_rows.len()).div_ceil(cols);
+            let top = tool_y + tool_h + if has_status { 18.0 } else { 8.0 };
+            let bottom = h - 2.0;
+            let max_scroll = (row_count as f32 * row_h - (bottom - top)).max(0.0);
+            self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+            self.list_view = Some([top, bottom, max_scroll]);
 
             let fallback_icon = page_icon(page);
             ui.set_clip(Some([
@@ -1929,85 +1899,64 @@ impl Launcher {
                 (bottom - top).max(1.0),
             ]));
 
-            for (row, (id, title, description)) in page_bundled.iter().enumerate() {
-                let y = top + row as f32 * row_h - self.catalog.scroll;
+            for (slot, (id, title, description)) in page_bundled.iter().enumerate() {
+                let x = content_x + (slot % cols) as f32 * (card_w + card_gap);
+                let y = top + (slot / cols) as f32 * row_h - self.catalog.scroll;
                 let enabled = self.catalog.bundled_enabled.contains(*id);
-                let card_rect = [content_x, y, content_w - 122.0, 74.0];
-                let btn_rect = [content_x + content_w - 114.0, y + 16.0, 102.0, 42.0];
+                let card_rect = [x, y, card_w - 92.0, 56.0];
+                let btn_rect = [x + card_w - 86.0, y + 14.0, 76.0, 28.0];
                 self.list_targets
                     .push((card_rect, Action::OpenBundledProject(id)));
                 self.list_targets
                     .push((btn_rect, Action::ToggleBundled(id)));
-                if y + 74.0 < top || y > bottom {
+                if y + 56.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 74.0, 8.0, my3_card_bg());
+                ui.rounded(x, y, card_w, 56.0, 14.0, my3_card_bg());
                 ui.stroke_rounded(
-                    content_x,
+                    x,
                     y,
-                    content_w,
-                    74.0,
-                    8.0,
-                    2.0,
+                    card_w,
+                    56.0,
+                    14.0,
+                    1.0,
                     if enabled { my3_accent() } else { my3_card_border() },
                 );
 
-                // Project icon: fetched Modrinth PFP if available, else MY3 vector icon badge.
+                // Project icon: fetched Modrinth PFP if available, else a vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(*id) {
-                    ui.image(id, *iw, *ih, rgba, content_x + 10.0, y + 10.0, 44.0, 44.0)
+                    ui.image(id, *iw, *ih, rgba, x + 10.0, y + 10.0, 36.0, 36.0)
                 } else {
                     false
                 };
                 if !drawn_icon {
-                    ui.rounded(
-                        content_x + 10.0,
-                        y + 10.0,
-                        44.0,
-                        44.0,
-                        12.0,
-                        my3_accent_soft(),
-                    );
-                    ui.icon(
-                        fallback_icon,
-                        content_x + 21.0,
-                        y + 21.0,
-                        22.0,
-                        my3_accent(),
-                    );
+                    ui.rounded(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, my3_accent_soft());
+                    ui.icon(fallback_icon, x + 19.0, y + 19.0, 18.0, my3_accent());
                 }
 
-                // Badge chip ("Built-in • Tap for info")
-                let text_max = (content_w - 190.0).max(80.0);
-                let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
+                let text_max = (card_w - 152.0).max(60.0);
+                let fitted_title = ui.fit_text(Face::SemiBold, 12.0, title, text_max);
                 let rich_desc = self
                     .catalog
                     .enriched_summaries
                     .get(*id)
                     .map_or(*description, String::as_str);
-                let summary = ui.fit_text(Face::Regular, 12.5, rich_desc, text_max);
+                let summary = ui.fit_text(Face::Regular, 10.0, rich_desc, text_max);
                 ui.text(
                     Face::SemiBold,
-                    15.0,
-                    content_x + 64.0,
-                    y + 8.0,
+                    12.0,
+                    x + 55.0,
+                    y + 12.0,
                     my3_text(),
                     &fitted_title,
                 );
                 ui.text(
                     Face::Regular,
-                    12.5,
-                    content_x + 64.0,
-                    y + 28.0,
+                    10.0,
+                    x + 55.0,
+                    y + 31.0,
                     my3_muted(),
                     &summary,
-                );
-                ui.text(
-                    Face::Medium,
-                    11.8,
-                    content_x + 64.0,
-                    y + 50.0,
-                    my3_accent(),
-                    "Horizon Built-in • Tap for details & versions",
                 );
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenBundledProject(id)));
@@ -2022,99 +1971,49 @@ impl Launcher {
                 );
             }
 
-            for (row, &(i, p)) in page_catalog_rows.iter().enumerate() {
-                let y = top + (row + page_bundled.len()) as f32 * row_h - self.catalog.scroll;
+            for (index, &(i, p)) in page_catalog_rows.iter().enumerate() {
+                let slot = index + page_bundled.len();
+                let x = content_x + (slot % cols) as f32 * (card_w + card_gap);
+                let y = top + (slot / cols) as f32 * row_h - self.catalog.scroll;
                 let download = self.catalog.download_label(p);
-                let card_rect = [content_x, y, content_w - 122.0, 74.0];
-                let btn_rect = [content_x + content_w - 114.0, y + 16.0, 102.0, 42.0];
+                let card_rect = [x, y, card_w - 92.0, 56.0];
+                let btn_rect = [x + card_w - 86.0, y + 14.0, 76.0, 28.0];
                 self.list_targets.push((card_rect, Action::OpenProject(i)));
                 if download.is_none() {
                     self.list_targets.push((btn_rect, Action::Install(i)));
                 }
-                if y + 74.0 < top || y > bottom {
+                if y + 56.0 < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, 74.0, 8.0, my3_card_bg());
-                ui.stroke_rounded(content_x, y, content_w, 74.0, 8.0, 2.0, my3_card_border());
+                ui.rounded(x, y, card_w, 56.0, 14.0, my3_card_bg());
+                ui.stroke_rounded(x, y, card_w, 56.0, 14.0, 1.0, my3_card_border());
 
-                // Project icon: fetched RGBA icon if ready, else MY3 vector icon badge.
+                // Project icon: fetched RGBA icon if ready, else a vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&p.id) {
-                    ui.image(
-                        &p.id,
-                        *iw,
-                        *ih,
-                        rgba,
-                        content_x + 10.0,
-                        y + 10.0,
-                        44.0,
-                        44.0,
-                    )
+                    ui.image(&p.id, *iw, *ih, rgba, x + 10.0, y + 10.0, 36.0, 36.0)
                 } else {
                     false
                 };
                 if !drawn_icon {
-                    ui.rounded(
-                        content_x + 10.0,
-                        y + 10.0,
-                        44.0,
-                        44.0,
-                        12.0,
-                        my3_accent_soft(),
-                    );
-                    ui.icon(
-                        fallback_icon,
-                        content_x + 21.0,
-                        y + 21.0,
-                        22.0,
-                        my3_accent(),
-                    );
+                    ui.rounded(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, my3_accent_soft());
+                    ui.icon(fallback_icon, x + 19.0, y + 19.0, 18.0, my3_accent());
                 }
 
-                let text_max = (content_w - 190.0).max(80.0);
-                let title = ui.fit_text(Face::SemiBold, 15.0, &p.title, text_max);
-                let rich_summary = self
-                    .catalog
-                    .enriched_summaries
-                    .get(&p.id)
-                    .map_or(p.summary.as_str(), String::as_str);
-                let summary = ui.fit_text(Face::Regular, 12.5, rich_summary, text_max);
-                ui.text(
-                    Face::SemiBold,
-                    15.0,
-                    content_x + 64.0,
-                    y + 8.0,
-                    my3_text(),
-                    &title,
-                );
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    content_x + 64.0,
-                    y + 28.0,
-                    my3_muted(),
-                    &summary,
-                );
-                let meta_tag = if p.downloads > 0 {
-                    format!(
-                        "{} • {} downloads • Tap for versions & screenshots",
-                        p.source.label(),
-                        format_downloads(p.downloads)
-                    )
+                let text_max = (card_w - 152.0).max(60.0);
+                let title = ui.fit_text(Face::SemiBold, 12.0, &p.title, text_max);
+                let meta = if p.downloads > 0 {
+                    format!("{} • {}", format_downloads(p.downloads), p.summary)
                 } else {
-                    format!(
-                        "{} • Tap for versions, description & screenshots",
-                        p.source.label()
-                    )
+                    let rich_summary = self
+                        .catalog
+                        .enriched_summaries
+                        .get(&p.id)
+                        .map_or(p.summary.as_str(), String::as_str);
+                    rich_summary.to_owned()
                 };
-                let fitted_meta = ui.fit_text(Face::Medium, 11.8, &meta_tag, text_max);
-                ui.text(
-                    Face::Medium,
-                    11.8,
-                    content_x + 64.0,
-                    y + 50.0,
-                    my3_accent(),
-                    &fitted_meta,
-                );
+                let summary = ui.fit_text(Face::Regular, 10.0, &meta, text_max);
+                ui.text(Face::SemiBold, 12.0, x + 55.0, y + 12.0, my3_text(), &title);
+                ui.text(Face::Regular, 10.0, x + 55.0, y + 31.0, my3_muted(), &summary);
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenProject(i)));
                 }
@@ -2125,23 +2024,17 @@ impl Launcher {
                         btn_rect[1],
                         btn_rect[2],
                         btn_rect[3],
-                        19.0,
+                        14.0,
                         my3_surface_high(),
                     );
-                    ui.icon(
-                        Icon::Check,
-                        btn_rect[0] + 10.0,
-                        btn_rect[1] + 11.0,
-                        15.0,
-                        my3_accent(),
-                    );
+                    let fitted_state = ui.fit_text(Face::Medium, 10.5, &state, btn_rect[2] - 10.0);
                     ui.text(
                         Face::Medium,
-                        13.0,
-                        btn_rect[0] + 28.0,
-                        btn_rect[1] + 9.0,
+                        10.5,
+                        btn_rect[0] + 6.0,
+                        btn_rect[1] + 7.0,
                         my3_text(),
-                        &state,
+                        &fitted_state,
                     );
                     if let Some(c) = ui.clip_rect(btn_rect) {
                         self.targets.push((c, Action::OpenProject(i)));
@@ -2159,55 +2052,47 @@ impl Launcher {
             }
 
             ui.set_clip(None);
-            let pager_y = h - 46.0;
+            // Pager sits in the bottom row, between the account button and the corner.
+            let pager_y = full_h - 40.0;
             let has_prev = self.catalog.offset >= crate::catalog::CATALOG_PAGE_SIZE;
             let has_next = if is_horizon_paged {
                 self.catalog.offset + crate::catalog::CATALOG_PAGE_SIZE < total_horizon_items
             } else {
                 self.catalog.results.len() >= crate::catalog::CATALOG_PAGE_SIZE
             };
+            let page_num = (self.catalog.offset / crate::catalog::CATALOG_PAGE_SIZE) + 1;
+            let page_info = if is_horizon_paged {
+                format!("Halaman {page_num}/{total_pages}")
+            } else {
+                format!("Halaman {page_num}")
+            };
+            let info_w = ui.measure(Face::Medium, 10.5, &page_info);
+            let prev_w = if compact { 52.0 } else { 90.0 };
+            let pager_w = prev_w * 2.0 + info_w + 20.0;
+            let pager_x = ((w - pager_w) * 0.5).max(170.0);
             button(
                 &mut ui,
                 &mut self.targets,
-                [content_x, pager_y, 106.0, 38.0],
-                "Previous",
+                [pager_x, pager_y, prev_w, 30.0],
+                if compact { "<" } else { "Sebelumnya" },
                 Action::Previous,
                 has_prev,
             );
+            ui.text(
+                Face::Medium,
+                10.5,
+                pager_x + prev_w + 10.0,
+                pager_y + 8.0,
+                my3_muted(),
+                &page_info,
+            );
             button(
                 &mut ui,
                 &mut self.targets,
-                [content_x + 114.0, pager_y, 106.0, 38.0],
-                "Next",
+                [pager_x + prev_w + info_w + 20.0, pager_y, prev_w, 30.0],
+                if compact { ">" } else { "Berikutnya" },
                 Action::Next,
                 has_next,
-            );
-            let page_num = (self.catalog.offset / crate::catalog::CATALOG_PAGE_SIZE) + 1;
-            let page_info = if is_horizon_paged {
-                let shown_first = if total_horizon_items == 0 {
-                    0
-                } else {
-                    page_start + 1
-                };
-                format!(
-                    "Page {page_num} of {total_pages}  •  Showing {shown_first}–{page_end} of {total_horizon_items}"
-                )
-            } else {
-                format!("Page {page_num}  •  {} per page", crate::catalog::CATALOG_PAGE_SIZE)
-            };
-            let fitted_page_info = ui.fit_text(
-                Face::Medium,
-                12.5,
-                &page_info,
-                (content_w - 226.0).max(60.0),
-            );
-            ui.text(
-                Face::Medium,
-                12.5,
-                content_x + 222.0,
-                pager_y + 7.0,
-                my3_muted(),
-                &fitted_page_info,
             );
         } else if page == Page::Compiler {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
@@ -2223,41 +2108,20 @@ impl Launcher {
         let in_progress_dialog = (page == Page::Play && self.worker.is_some())
             || (self.catalog.downloading.is_some() && self.catalog.busy());
         if !in_progress_dialog {
-            let show_corner_links = page == Page::Settings
-                && self.catalog.settings_category == SettingsCategory::Overview;
             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
             if !status.is_empty() && !page.is_catalog() {
-                let max_snack_w = if show_corner_links {
-                    (content_w - 110.0).max(120.0)
+                let (toast_y, toast_w) = if page == Page::Play {
+                    (46.0, (content_w - 180.0).max(120.0))
                 } else {
-                    content_w.max(160.0)
+                    (h - 34.0, content_w.max(160.0))
                 };
                 ui.m3_snackbar_toast(
                     content_x,
-                    h - 38.0,
-                    max_snack_w,
+                    toast_y,
+                    toast_w,
                     status,
                     self.error.is_some(),
                     self.anim.toast_anim,
-                );
-            }
-            if show_corner_links {
-                if status.is_empty() {
-                    let credit = ui.fit_text(
-                        Face::Regular,
-                        11.0,
-                        "Tentang: berbasis Horizon Android oleh GoyDevv",
-                        (content_w - 110.0).max(80.0),
-                    );
-                    ui.text(Face::Regular, 11.0, content_x, h - 32.0, my3_muted(), &credit);
-                }
-                button(
-                    &mut ui,
-                    &mut self.targets,
-                    [w - 118.0, h - 38.0, 92.0, 28.0],
-                    "GitHub",
-                    Action::Repository,
-                    false,
                 );
             }
         }
@@ -2265,6 +2129,47 @@ impl Launcher {
         ui.set_stagger_transition(1.0, 0.0, 0.0);
         let h = full_h;
         ui.h = full_h;
+
+        // ---- Bottom row: account on the left, page extras on the right ----
+        let pill_y = h - 42.0;
+        let max_name = if w < 620.0 { 70.0 } else { 104.0 };
+        let name = ui.fit_text(Face::Medium, 11.0, &account_name, max_name);
+        let pill_w = ui.measure(Face::Medium, 11.0, &name) + 52.0;
+        let account_rect = [12.0, pill_y, pill_w, 30.0];
+        ui.rounded(12.0, pill_y, pill_w, 30.0, 15.0, my3_surface());
+        ui.stroke_rounded(12.0, pill_y, pill_w, 30.0, 15.0, 1.0, my3_border());
+        ui.avatar_head_2d(18.0, pill_y + 5.0, 20.0, &account_name);
+        if self.login.signed_in {
+            ui.rounded(32.0, pill_y + 19.0, 7.0, 7.0, 3.5, color::hex(0x59D98E, 255));
+        }
+        ui.text(Face::Medium, 11.0, 44.0, pill_y + 8.0, my3_text(), &name);
+        ui.icon(Icon::ChevronDown, 12.0 + pill_w - 17.0, pill_y + 10.0, 10.0, my3_muted());
+        self.targets.push((account_rect, Action::Account));
+        if page == Page::Settings {
+            floating_pill(
+                &mut ui,
+                &mut self.targets,
+                [w - 84.0, pill_y, 72.0, 30.0],
+                "GitHub",
+                Action::Repository,
+            );
+            let credit = ui.fit_text(
+                Face::Regular,
+                10.0,
+                "Tentang: berbasis Horizon Android oleh GoyDevv",
+                (w - 290.0).max(60.0),
+            );
+            let credit_w = ui.measure(Face::Regular, 10.0, &credit);
+            ui.text(Face::Regular, 10.0, (w - credit_w) * 0.5, pill_y + 9.0, my3_muted(), &credit);
+        } else if page != Page::Play {
+            floating_icon(
+                &mut ui,
+                &mut self.targets,
+                [w - 44.0, pill_y, 32.0, 30.0],
+                Icon::MenuEquals,
+                Action::OpenControlEditor,
+            );
+        }
         // Material You 3 Project Detail Modal (Versions, Modrinth Description, Gallery Screenshots)
         if self.catalog.project_modal.is_some() {
             self.draw_project_modal(&mut ui, w, h);
@@ -4738,149 +4643,78 @@ impl Launcher {
         slide_y: f32,
         ime_top_dp: Option<f32>,
     ) {
-        let cat = self.catalog.settings_category;
-        if cat == SettingsCategory::Overview {
-            ui.text(
-                Face::SemiBold,
-                20.0,
-                content_x,
-                62.0 + slide_y,
-                my3_text(),
-                "Settings",
+        // Video is what the Settings tab opens on; the icon rail switches sections.
+        let cat = match self.catalog.settings_category {
+            SettingsCategory::Overview => SettingsCategory::Video,
+            other => other,
+        };
+        let rail = [
+            (Icon::Monitor, SettingsCategory::Video),
+            (Icon::Gear, SettingsCategory::Launcher),
+            (Icon::Gamepad, SettingsCategory::Controls),
+            (Icon::Flask, SettingsCategory::Experimental),
+            (Icon::Terminal, SettingsCategory::Diagnostics),
+            (Icon::MicrosoftGrid, SettingsCategory::Account),
+        ];
+        let rail_top = 48.0;
+        let rail_gap = 5.0;
+        let rail_size = ((h - rail_top - rail_gap * 5.0) / 6.0).clamp(28.0, 36.0);
+        for (i, (icon, target)) in rail.into_iter().enumerate() {
+            let y = rail_top + i as f32 * (rail_size + rail_gap);
+            let rect = [12.0, y, rail_size, rail_size];
+            let active = cat == target
+                || (cat == SettingsCategory::Theme && target == SettingsCategory::Launcher);
+            ui.rounded(
+                12.0,
+                y,
+                rail_size,
+                rail_size,
+                12.0,
+                if active { my3_accent() } else { my3_surface() },
             );
-
-            let cards: [(Icon, &str, &str, Action); 6] = [
-                (
-                    Icon::Monitor,
-                    "Video Settings",
-                    "Rendering, resolution and performance",
-                    Action::SettingsCat(SettingsCategory::Video),
-                ),
-                (
-                    Icon::Gear,
-                    "Launcher Settings",
-                    "Theme customization, profiles, DPI scale & preferences",
-                    Action::SettingsCat(SettingsCategory::Launcher),
-                ),
-                (
-                    Icon::Gamepad,
-                    "Controls",
-                    "HUD touch layout, buttons, sensitivity and profiles",
-                    Action::SettingsCat(SettingsCategory::Controls),
-                ),
-                (
-                    Icon::Flask,
-                    "Experimental Performance",
-                    "Max FPS mode, zero-latency touch & fast chunk upload",
-                    Action::SettingsCat(SettingsCategory::Experimental),
-                ),
-                (
-                    Icon::Terminal,
-                    "Diagnostics",
-                    "Logs, device info and troubleshooting",
-                    Action::SettingsCat(SettingsCategory::Diagnostics),
-                ),
-                (
-                    Icon::MicrosoftGrid,
-                    "Accounts & Ely.by",
-                    "Microsoft, Ely.by & offline player profiles",
-                    Action::SettingsCat(SettingsCategory::Account),
-                ),
-            ];
-
-            let grid_top = 98.0 + slide_y;
-            let gap_x = 14.0;
-            let gap_y = 12.0;
-            let cols = if compact { 1 } else { 2 };
-            let card_w = if cols == 2 {
-                (content_w - gap_x) * 0.5
-            } else {
-                content_w
-            };
-            let card_h = ((h - grid_top - 52.0 - gap_y * 2.0) / 3.0).clamp(68.0, 92.0);
-
-            for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
-                let col = idx % cols;
-                let row = idx / cols;
-                let cx = content_x + col as f32 * (card_w + gap_x);
-                let cy = grid_top + row as f32 * (card_h + gap_y);
-                let rect = [cx, cy, card_w, card_h];
-
-                ui.rounded(cx, cy, card_w, card_h, 8.0, my3_card_bg());
-                ui.stroke_rounded(cx, cy, card_w, card_h, 8.0, 2.0, my3_card_border());
-
-                // Left vector icon + vertical divider line matching 45062.jpg
-                let icon_size = 20.0;
-                ui.icon(
-                    icon,
-                    cx + 20.0,
-                    cy + (card_h - icon_size) * 0.5,
-                    icon_size,
-                    my3_accent(),
-                );
-                ui.rounded(
-                    cx + 54.0,
-                    cy + card_h * 0.26,
-                    1.5,
-                    card_h * 0.48,
-                    0.75,
-                    my3_border(),
-                );
-
-                let text_x = cx + 68.0;
-                let text_max = (card_w - 82.0).max(60.0);
-                let fitted_title = ui.fit_text(Face::SemiBold, 15.5, title, text_max);
-                let fitted_sub = ui.fit_text(Face::Regular, 12.5, subtitle, text_max);
-                let text_block_y = cy + (card_h - 40.0) * 0.5;
-                ui.text(
-                    Face::SemiBold,
-                    15.5,
-                    text_x,
-                    text_block_y,
-                    my3_text(),
-                    &fitted_title,
-                );
-                ui.text(
-                    Face::Regular,
-                    12.5,
-                    text_x,
-                    text_block_y + 22.0,
-                    my3_muted(),
-                    &fitted_sub,
-                );
-
-                self.list_targets.push((rect, action));
-                self.targets.push((rect, action));
+            if !active {
+                ui.stroke_rounded(12.0, y, rail_size, rail_size, 12.0, 1.0, my3_border());
             }
-            return;
+            ui.icon(
+                icon,
+                12.0 + (rail_size - 17.0) * 0.5,
+                y + (rail_size - 17.0) * 0.5,
+                17.0,
+                if active { my3_on_accent() } else { my3_accent() },
+            );
+            self.targets.push((rect, Action::SettingsCat(target)));
         }
+        let content_x = 12.0 + rail_size + 12.0;
+        let content_w = (ui.w - content_x - 12.0).max(160.0);
+        let compact = content_w < 430.0;
 
         // Sub-category Header Bar with hierarchical Back button
-        let header_y = 60.0 + slide_y;
-        let back_cat = if cat == SettingsCategory::Theme {
-            SettingsCategory::Launcher
+        let header_y = 46.0 + slide_y;
+        // Only the theme editor is nested; it returns to Launcher settings.
+        let title_x = if cat == SettingsCategory::Theme {
+            button(
+                ui,
+                &mut self.targets,
+                [content_x, header_y, 72.0, 28.0],
+                "← Back",
+                Action::SettingsCat(SettingsCategory::Launcher),
+                false,
+            );
+            content_x + 80.0
         } else {
-            SettingsCategory::Overview
+            content_x
         };
-        button(
-            ui,
-            &mut self.targets,
-            [content_x, header_y, 96.0, 38.0],
-            "← Back",
-            Action::SettingsCat(back_cat),
-            false,
-        );
         let fitted_cat = ui.fit_text(
             Face::SemiBold,
-            18.5,
+            15.0,
             cat.title(),
-            (content_w - 104.0).max(80.0),
+            (content_w - 80.0).max(80.0),
         );
         ui.text(
             Face::SemiBold,
-            18.5,
-            content_x + 100.0,
-            header_y + 3.0,
+            15.0,
+            title_x,
+            header_y + 4.0,
             my3_text(),
             &fitted_cat,
         );
@@ -4890,8 +4724,8 @@ impl Launcher {
             SettingsCategory::Video | SettingsCategory::Experimental
         );
         if has_perf_strip {
-            let strip_y = 106.0 + slide_y;
-            let strip_h = 44.0;
+            let strip_y = 74.0 + slide_y;
+            let strip_h = 30.0;
             let gap = 8.0;
             let c_ref = &self.catalog.config;
             let cols = if cat == SettingsCategory::Video { 4 } else { 3 };
@@ -4932,8 +4766,8 @@ impl Launcher {
                 );
             }
         }
-        let list_top = (if has_perf_strip { 158.0 } else { 106.0 }) + slide_y;
-        let list_bottom = h - 42.0;
+        let list_top = (if has_perf_strip { 110.0 } else { 76.0 }) + slide_y;
+        let list_bottom = h - 2.0;
         let card_h = 64.0;
         let step_y = 72.0;
 
@@ -6775,6 +6609,7 @@ impl Launcher {
                 events.exit();
             }
             Some(Action::SettingsCat(cat)) => {
+                self.catalog.page = Page::Settings;
                 self.catalog.settings_category = cat;
                 self.catalog.scroll = 0.0;
                 self.anim.trigger_page_transition();

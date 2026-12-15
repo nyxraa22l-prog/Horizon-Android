@@ -426,6 +426,22 @@ impl Wardrobe {
             }
         }
     }
+    /// Draws the current skin (already rasterised for the preview) inside `[x, y, w, h]`.
+    pub fn draw_character(&self, ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
+        let scale = (w / 160.0).min(h / 200.0);
+        let ox = x + (w - 160.0 * scale) * 0.5;
+        let oy = y + (h - 200.0 * scale) * 0.5;
+        for ([bx, by, bw, bh], col) in &self.bitmap {
+            ui.rounded(
+                ox + bx * scale,
+                oy + by * scale,
+                bw * scale,
+                bh * scale,
+                0.0,
+                *col,
+            );
+        }
+    }
     pub fn is_animating(&self) -> bool {
         let now = std::time::Instant::now();
         self.worker.is_some()

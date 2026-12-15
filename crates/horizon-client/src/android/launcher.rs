@@ -477,7 +477,11 @@ impl Launcher {
         {
             // Back in File Manager pops the directory history stack.
         } else if self.catalog.page == Page::Settings
-            && self.catalog.settings_category != crate::catalog::SettingsCategory::Overview
+            && !matches!(
+                self.catalog.settings_category,
+                crate::catalog::SettingsCategory::Overview
+                    | crate::catalog::SettingsCategory::Video
+            )
         {
             self.catalog.settings_category =
                 if self.catalog.settings_category == crate::catalog::SettingsCategory::Theme {
