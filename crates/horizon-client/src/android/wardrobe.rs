@@ -481,7 +481,12 @@ impl Wardrobe {
     }
     /// 1.0 while the character is still off-screen, 0.0 once it has walked in.
     pub fn walk_offset(&self) -> f32 {
-        (1.0 - self.walk_t).clamp(0.0, 1.0)
+        1.0 - Self::walk_pos(self.walk_t)
+    }
+    /// How far along the path the character is: fast at first, easing to a stop.
+    fn walk_pos(p: f32) -> f32 {
+        let p = p.clamp(0.0, 1.0);
+        1.0 - (1.0 - p) * (1.0 - p)
     }
     /// Advances walk-in, idle and random actions; re-rasterises only when something moved.
     pub fn tick(&mut self, home: bool) {
@@ -533,28 +538,32 @@ impl Wardrobe {
         let mut yaw = None;
         let walking = if self.walk_t < 1.0 { self.walk_start } else { None };
         if let Some(start) = walking {
-            let p = (now.duration_since(start).as_secs_f32() / 2.4).clamp(0.0, 1.0);
+            let p = (now.duration_since(start).as_secs_f32() / 3.0).clamp(0.0, 1.0);
             self.walk_t = p;
-            let phase = p * 2.4 * 1.8 * std::f32::consts::TAU;
-            let settle = ease((1.0 - p) * 5.0).min(ease(p * 8.0));
+            // The feet follow the distance covered, so they never slide over the floor.
+            let pos = Self::walk_pos(p);
+            let phase = pos * 3.2 * std::f32::consts::TAU;
+            let speed = (1.0 - p).clamp(0.0, 1.0);
+            let amp = (0.4 + 0.6 * speed) * ease(p * 10.0) * ease((1.0 - p) / 0.16);
             let (sn, cs) = phase.sin_cos();
-            let s = sn * settle;
-            // Opposite arm and leg swing together; knees bend while a leg swings forward.
+            let s = sn * amp;
             pose.leg_r = 32.0 * s;
             pose.leg_l = -32.0 * s;
             pose.arm_r = -34.0 * s;
             pose.arm_l = 34.0 * s;
-            pose.knee_r = 42.0 * cs.max(0.0) * settle;
-            pose.knee_l = 42.0 * (-cs).max(0.0) * settle;
-            pose.elbow_r = 14.0 * settle + 20.0 * (-cs).max(0.0) * settle;
-            pose.elbow_l = 14.0 * settle + 20.0 * cs.max(0.0) * settle;
-            pose.lift_r = 4.0 * settle;
-            pose.lift_l = 4.0 * settle;
-            pose.bob = -0.7 * sn.abs() * settle;
+            pose.knee_r = 42.0 * cs.max(0.0) * amp;
+            pose.knee_l = 42.0 * (-cs).max(0.0) * amp;
+            pose.elbow_r = (14.0 + 20.0 * (-cs).max(0.0)) * amp;
+            pose.elbow_l = (14.0 + 20.0 * cs.max(0.0)) * amp;
+            pose.lift_r = 4.0 * amp;
+            pose.lift_l = 4.0 * amp;
+            pose.bob = -0.7 * sn.abs() * amp;
             pose.body_yaw = 6.0 * s;
+            pose.lean = 5.0 * speed * ease(p * 6.0);
             pose.head_yaw = -5.0 * s;
-            pose.head_pitch = 2.0 * cs * settle;
-            yaw = Some(-85.0 + 60.0 * ease(p));
+            pose.head_pitch = 2.0 * cs * amp;
+            // Side view while walking in, then a smooth turn to face the front at the end.
+            yaw = Some(-85.0 + 60.0 * ease((p - 0.55) / 0.45));
         } else {
             let breath = (t * 1.7).sin();
             let sway = (t * 1.3).sin();
@@ -604,6 +613,7 @@ impl Wardrobe {
             pose.head_yaw - old.head_yaw,
             pose.head_pitch - old.head_pitch,
             pose.body_yaw - old.body_yaw,
+            pose.lean - old.lean,
             (pose.bob - old.bob) * 5.0,
             pose.arm_r - old.arm_r,
             pose.arm_l - old.arm_l,
@@ -624,7 +634,7 @@ impl Wardrobe {
             _ => true,
         };
         if (diff > 0.4 || yaw_moved || cam_changed)
-            && now.duration_since(self.last_render).as_millis() >= 28
+            && now.duration_since(self.last_render).as_millis() >= 14
         {
             self.pose = pose;
             self.walk_yaw = yaw;

@@ -88,7 +88,7 @@ impl Login {
                 .is_some_and(|s| serde_json::from_str::<Secrets>(&s).is_ok())
         });
     }
-    fn provider_name(&self) -> &'static str {
+    pub(super) fn provider_name(&self) -> &'static str {
         self.profile
             .as_deref()
             .and_then(|name| self.saved_accounts.iter().find(|a| a.name == name))

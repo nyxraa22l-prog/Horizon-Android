@@ -97,6 +97,8 @@ pub(crate) struct AnimState {
     pub sub_tab_t: f32,
     pub toast_anim: f32,
     pub toast_key: String,
+    pub account_card: bool,
+    pub account_card_at: std::time::Instant,
     pub toast_at: std::time::Instant,
     pub progress_smooth: f32,
     pub modal_anim: f32,
@@ -124,6 +126,8 @@ impl Default for AnimState {
             sub_tab_t: 1.0,
             toast_anim: 1.0,
             toast_key: String::new(),
+            account_card: false,
+            account_card_at: std::time::Instant::now(),
             toast_at: std::time::Instant::now(),
             progress_smooth: 0.0,
             modal_anim: 0.0,
@@ -385,6 +389,9 @@ pub(super) enum Action {
     // Experimental settings actions
     ToggleSuperPerf,
     ToggleLanguage,
+    AccountCard,
+    AccountCardClose,
+    AccountAdd,
     ToggleBatteryPerf,
     ToggleMaxFpsMode,
     ToggleZeroLatencyTouch,
@@ -2137,21 +2144,118 @@ impl Launcher {
         let h = full_h;
         ui.h = full_h;
 
-        // ---- Bottom row: account on the left, page extras on the right ----
-        let pill_y = h - 42.0;
-        let max_name = if w < 620.0 { 70.0 } else { 104.0 };
-        let name = ui.fit_text(Face::Medium, 11.0, &account_name, max_name);
-        let pill_w = ui.measure(Face::Medium, 11.0, &name) + 52.0;
-        let account_rect = [12.0, pill_y, pill_w, 30.0];
-        ui.rounded(12.0, pill_y, pill_w, 30.0, 15.0, my3_surface());
-        ui.stroke_rounded(12.0, pill_y, pill_w, 30.0, 15.0, 1.0, my3_border());
-        ui.avatar_head_2d(18.0, pill_y + 5.0, 20.0, &account_name);
-        if self.login.signed_in {
-            ui.rounded(32.0, pill_y + 19.0, 7.0, 7.0, 3.5, color::hex(0x59D98E, 255));
+        // ---- Account: a small pill (under the character on Home); tap for the full card ----
+        let pill_h = 26.0;
+        let name = ui.fit_text(Face::Medium, 11.0, &account_name, 84.0);
+        let pill_w = ui.measure(Face::Medium, 11.0, &name) + 38.0;
+        let home_character = page == Page::Play && w >= 620.0 && !self.login.visible;
+        let (pill_x, pill_y) = if home_character {
+            let skin_h = (h * 0.42).clamp(120.0, 180.0);
+            let skin_w = skin_h * 0.8;
+            let walk = self.wardrobe.walk_offset();
+            let dx = -(36.0 + skin_w + 24.0) * walk;
+            (
+                36.0 + (skin_w - pill_w) * 0.5 + dx,
+                h - 56.0 - skin_h + skin_h + 10.0,
+            )
+        } else {
+            (12.0, h - 40.0)
+        };
+        if self.anim.account_card && !self.login.visible {
+            // Tapping anywhere else closes the card; the card's own buttons sit on top.
+            self.targets.push(([0.0, 0.0, w, h], Action::AccountCardClose));
+            let t = (self.anim.account_card_at.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+            let t = t * t * (3.0 - 2.0 * t);
+            let card_w = 156.0;
+            let signed = self.login.signed_in;
+            let card_h = 146.0;
+            let cx = (pill_x + pill_w * 0.5 - card_w * 0.5).clamp(8.0, (w - card_w - 8.0).max(8.0));
+            let cy = pill_y - card_h - 6.0 + (1.0 - t) * 8.0;
+            ui.rounded(cx, cy, card_w, card_h, 14.0, color::with_alpha(my3_surface(), 0.98 * t));
+            ui.stroke_rounded(cx, cy, card_w, card_h, 14.0, 1.0, color::with_alpha(my3_border(), t));
+            ui.avatar_head_2d(cx + (card_w - 34.0) * 0.5, cy + 10.0, 34.0, &account_name);
+            let big_name = ui.fit_text(Face::SemiBold, 12.5, &account_name, card_w - 20.0);
+            ui.centered_fit(
+                Face::SemiBold,
+                12.5,
+                [cx + 10.0, cy + 46.0, card_w - 20.0, 18.0],
+                color::with_alpha(my3_text(), t),
+                &big_name,
+            );
+            let provider = if self.login.profile.is_some() {
+                self.login.provider_name()
+            } else {
+                "Offline"
+            };
+            let status = if signed {
+                "Sudah masuk"
+            } else if self.login.profile.is_some() {
+                "Perlu masuk lagi"
+            } else {
+                "Mode offline"
+            };
+            ui.centered_fit(
+                Face::Regular,
+                10.5,
+                [cx + 10.0, cy + 63.0, card_w - 20.0, 16.0],
+                color::with_alpha(my3_muted(), t),
+                &format!("{provider} · {status}"),
+            );
+            button(
+                &mut ui,
+                &mut self.targets,
+                [cx + 10.0, cy + 84.0, card_w - 20.0, 26.0],
+                "Ganti akun",
+                Action::Account,
+                true,
+            );
+            if signed {
+                let half = (card_w - 26.0) * 0.5;
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [cx + 10.0, cy + 114.0, half, 24.0],
+                    "Tambah",
+                    Action::AccountAdd,
+                    false,
+                );
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [cx + 16.0 + half, cy + 114.0, half, 24.0],
+                    "Keluar",
+                    Action::SignOut,
+                    false,
+                );
+            } else {
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [cx + 10.0, cy + 114.0, card_w - 20.0, 24.0],
+                    "Tambah akun",
+                    Action::AccountAdd,
+                    false,
+                );
+            }
         }
-        ui.text(Face::Medium, 11.0, 44.0, pill_y + 8.0, my3_text(), &name);
-        ui.icon(Icon::ChevronDown, 12.0 + pill_w - 17.0, pill_y + 10.0, 10.0, my3_muted());
-        self.targets.push((account_rect, Action::Account));
+        let account_rect = [pill_x, pill_y, pill_w, pill_h];
+        ui.rounded(pill_x, pill_y, pill_w, pill_h, 13.0, my3_surface());
+        ui.stroke_rounded(pill_x, pill_y, pill_w, pill_h, 13.0, 1.0, my3_border());
+        ui.avatar_head_2d(pill_x + 4.0, pill_y + 4.0, 18.0, &account_name);
+        ui.rounded(
+            pill_x + 17.0,
+            pill_y + 16.0,
+            7.0,
+            7.0,
+            3.5,
+            if self.login.signed_in {
+                color::hex(0x59D98E, 255)
+            } else {
+                color::hex(0x8A8A99, 255)
+            },
+        );
+        ui.text(Face::Medium, 11.0, pill_x + 28.0, pill_y + 6.0, my3_text(), &name);
+        self.targets.push((account_rect, Action::AccountCard));
         if page == Page::Settings {
             floating_pill(
                 &mut ui,
@@ -7289,6 +7393,7 @@ impl Launcher {
                 .into();
             }
             Some(Action::Account) => {
+                self.anim.account_card = false;
                 self.catalog.editing = None;
                 crate::platform::hide();
                 self.login.refresh_status();
@@ -7306,6 +7411,23 @@ impl Launcher {
                     self.login.providers = true;
                     self.login.choosing = false;
                 }
+            }
+            Some(Action::AccountCard) => {
+                self.anim.account_card = !self.anim.account_card;
+                self.anim.account_card_at = std::time::Instant::now();
+                self.login.refresh_status();
+            }
+            Some(Action::AccountCardClose) => self.anim.account_card = false,
+            Some(Action::AccountAdd) => {
+                self.anim.account_card = false;
+                self.catalog.editing = None;
+                crate::platform::hide();
+                self.login.refresh_status();
+                self.login.visible = true;
+                self.login.offline = false;
+                self.login.ely = false;
+                self.login.choosing = false;
+                self.login.providers = true;
             }
             Some(Action::AddAccount) => {
                 self.login.choosing = false;
@@ -7405,6 +7527,7 @@ impl Launcher {
                 self.login.start(&self.catalog.config.microsoft_client_id);
             }
             Some(Action::SignOut) => {
+                self.anim.account_card = false;
                 self.session_ready = false;
                 self.prepared_session = None;
                 self.session_worker = None;
@@ -7413,6 +7536,7 @@ impl Launcher {
             }
             Some(Action::LoginLink) => self.login.open_link(),
             Some(Action::Page(page)) => {
+                self.anim.account_card = false;
                 if page == Page::Skins {
                     self.wardrobe.open(
                         &self.catalog.config.name,

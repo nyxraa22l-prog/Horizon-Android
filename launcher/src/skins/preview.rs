@@ -56,6 +56,8 @@ pub struct Pose {
     pub head_pitch: f32,
     pub body_yaw: f32,
     pub bob: f32,
+    /// Whole-body forward lean, in degrees.
+    pub lean: f32,
     /// Forward/back swing of the player's right and left arm.
     pub arm_r: f32,
     pub arm_l: f32,
@@ -105,11 +107,12 @@ impl Pose {
     }
     /// Applied to every part after its own rotation: torso twist and bounce.
     fn whole(&self) -> Option<Xform> {
-        if self.body_yaw == 0.0 && self.bob == 0.0 {
+        if self.body_yaw == 0.0 && self.bob == 0.0 && self.lean == 0.0 {
             return None;
         }
         Some(Xform {
             pivot: [0.0, 12.0, 0.0],
+            rx: -self.lean,
             ry: self.body_yaw,
             dy: self.bob,
             ..Default::default()
