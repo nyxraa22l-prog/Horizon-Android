@@ -1065,11 +1065,19 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .is_some_and(|m| m.loading)
                 || self.anim.is_active()
+                || crate::documents::busy()
                 || ({
                     let theme = horizon_client::ui_theme::active_theme();
-                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
-                        && !horizon_client::ui_theme::motion::reduced_motion()
-                        && !horizon_client::ui_theme::motion::launcher_animations_disabled()
+                    let motion_on = !horizon_client::ui_theme::motion::reduced_motion()
+                        && !horizon_client::ui_theme::motion::launcher_animations_disabled();
+                    // Only Home and Skins (character, Play glow) and a background that
+                    // really moves need 60 fps; a still picture or other pages do not.
+                    motion_on
+                        && ((theme.is_horizon || theme.is_nightly)
+                            || (theme.is_custom
+                                && (self.catalog.page == Page::Play
+                                    || self.catalog.page == Page::Skins
+                                    || horizon_client::ui_theme::custom_background_animated())))
                 })
                 || (self.catalog.page == Page::Skins && self.wardrobe.is_animating())
                 || self
@@ -1078,7 +1086,8 @@ impl ApplicationHandler for Launcher {
             {
                 16
             } else {
-                33
+                // Idle: input still redraws at once; this only paces spontaneous redraws.
+                125
             };
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),

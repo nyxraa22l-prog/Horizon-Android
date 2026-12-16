@@ -303,6 +303,37 @@ fn atlas_sprites(root: &Path, packed: &[PackedImage]) -> (Vec<PackedImage>, Vec<
 /// `MissingTextureAtlasSprite`: what a sprite the atlas lacks draws as.
 pub const MISSING_SPRITE: &str = "horizon/missing";
 
+/// A full-resolution picture for the launcher's background. It gets its own GPU texture
+/// (linear filtering) instead of living in the small HUD atlas, so it stays sharp and is
+/// uploaded once per frame index rather than redrawn from CPU data.
+pub struct BackdropImage {
+    /// Changes whenever the picture changes; the renderer re-creates its texture on a new id.
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed RGBA8 frames (`width * height * 4` bytes each).
+    pub frames: Vec<Vec<u8>>,
+    pub delays_ms: Vec<u32>,
+}
+/// One frame's request to draw a [`BackdropImage`] over the 6 vertices in `range`
+/// (a plain fill that shows when the renderer cannot draw the picture).
+#[derive(Clone)]
+pub struct BackdropDraw {
+    pub image: std::sync::Arc<BackdropImage>,
+    pub frame: usize,
+    pub range: std::ops::Range<u32>,
+    /// `[x0, y0, x1, y1]` of the quad in vertex position units.
+    pub rect: [f32; 4],
+    /// `[u0, v0, u1, v1]` of the picture mapped onto the quad's corners.
+    pub uv: [f32; 4],
+}
+struct BackdropGpu {
+    id: u64,
+    frame: Option<usize>,
+    texture: wgpu::Texture,
+    group: wgpu::BindGroup,
+}
+
 impl HudAtlas {
     /// A sprite, or the missing one when the atlas has no such sprite (an
     /// effect without its icon), as a stitched atlas answers.
@@ -1027,6 +1058,8 @@ pub struct HudBatch {
     pub blur_at: u32,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
+    /// The launcher's full-resolution background, when one is drawn this frame.
+    pub backdrop: Option<BackdropDraw>,
     glyph_scratch: Vec<GlyphEntry>,
 }
 
@@ -1095,6 +1128,7 @@ impl HudBatch {
             game_time: 0.0,
             blur_at: 0,
             inline_profiles: Vec::new(),
+            backdrop: None,
             glyph_scratch: Vec::new(),
         }
     }
@@ -1893,6 +1927,14 @@ pub struct HudRenderer {
     capacity: u64,
     format: wgpu::TextureFormat,
     atlas_view: wgpu::TextureView,
+    layout: wgpu::BindGroupLayout,
+    glint_view: wgpu::TextureView,
+    glint_sampler: wgpu::Sampler,
+    backdrop_sampler: wgpu::Sampler,
+    backdrop: Option<BackdropGpu>,
+    backdrop_buffer: wgpu::Buffer,
+    /// The vertex range this frame's backdrop replaces, when it was prepared.
+    backdrop_active: Option<std::ops::Range<u32>>,
     /// The resource pack's text shader, when it has one that works.
     pack_text: Option<pack_text::PackText>,
     /// Target pixels per window pixel: above 1 for a screenshot drawn larger than the
@@ -2113,8 +2155,29 @@ impl HudRenderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let backdrop_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("HUD backdrop"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let backdrop_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("HUD backdrop vertices"),
+            size: 6 * std::mem::size_of::<HudVertex>() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
             atlas_texture: None,
+            layout,
+            glint_view: glint_view.clone(),
+            glint_sampler: glint_sampler.clone(),
+            backdrop_sampler,
+            backdrop: None,
+            backdrop_buffer,
+            backdrop_active: None,
             sprite_animations: Vec::new(),
             pipeline,
             invert_pipeline,
@@ -2238,6 +2301,7 @@ impl HudRenderer {
         size: [u32; 2],
     ) {
         self.upload_patches(uploads, encoder, &batch.patches);
+        self.prepare_backdrop(device, uploads, encoder, batch);
         if batch.vertices.is_empty() || size.contains(&0) {
             return;
         }
@@ -2293,10 +2357,179 @@ impl HudRenderer {
             0..batch.vertices.len() as u32,
         );
     }
+    /// Make the launcher backdrop's GPU texture current (created on a new picture, one frame
+    /// uploaded when the frame index changes) and stage its quad. Does nothing, and frees the
+    /// texture, when the batch has no backdrop.
+    fn prepare_backdrop(
+        &mut self,
+        device: &wgpu::Device,
+        uploads: &mut crate::gfx::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &HudBatch,
+    ) {
+        self.backdrop_active = None;
+        let Some(draw) = &batch.backdrop else {
+            self.backdrop = None;
+            return;
+        };
+        let image = &draw.image;
+        let (width, height) = (image.width, image.height);
+        let limit = device.limits().max_texture_dimension_2d;
+        let Some(vertices) = batch
+            .vertices
+            .get(draw.range.start as usize..draw.range.end as usize)
+        else {
+            return;
+        };
+        let Ok(mut quad) = <[HudVertex; 6]>::try_from(vertices) else {
+            return;
+        };
+        if width == 0 || height == 0 || width > limit || height > limit || image.frames.is_empty()
+        {
+            return;
+        }
+        if self.backdrop.as_ref().is_none_or(|gpu| gpu.id != image.id) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("HUD backdrop"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("HUD backdrop resources"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&self.backdrop_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&self.glint_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.glint_sampler),
+                    },
+                ],
+            });
+            self.backdrop = Some(BackdropGpu {
+                id: image.id,
+                frame: None,
+                texture,
+                group,
+            });
+        }
+        let Some(gpu) = &mut self.backdrop else {
+            return;
+        };
+        let frame = draw.frame.min(image.frames.len() - 1);
+        if gpu.frame != Some(frame) {
+            let pixels = &image.frames[frame];
+            if pixels.len() != (width * height * 4) as usize {
+                return;
+            }
+            uploads.texture(
+                encoder,
+                wgpu::TexelCopyTextureInfo {
+                    texture: &gpu.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                width,
+                height,
+                pixels,
+            );
+            gpu.frame = Some(frame);
+        }
+        let [x0, y0, x1, y1] = draw.rect;
+        let [u0, v0, u1, v1] = draw.uv;
+        let (dx, dy) = ((x1 - x0).max(1e-3), (y1 - y0).max(1e-3));
+        for vertex in &mut quad {
+            let fx = ((vertex.pos[0] - x0) / dx).clamp(0.0, 1.0);
+            let fy = ((vertex.pos[1] - y0) / dy).clamp(0.0, 1.0);
+            vertex.uv = [u0 + (u1 - u0) * fx, v0 + (v1 - v0) * fy];
+            vertex.color = u32::MAX;
+            vertex.glint_uv = [0.0, 0.0];
+            vertex.text = 0;
+        }
+        uploads.buffer(
+            encoder,
+            &self.backdrop_buffer,
+            0,
+            bytemuck::cast_slice(&quad),
+        );
+        self.backdrop_active = Some(draw.range.clone());
+    }
+    fn draw_backdrop(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let Some(gpu) = &self.backdrop else {
+            return;
+        };
+        let attachments = [Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Load,
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("HUD backdrop"),
+            color_attachments: &attachments,
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &gpu.group, &[]);
+        pass.set_vertex_buffer(0, self.backdrop_buffer.slice(..));
+        pass.draw(0..6, 0..1);
+    }
+    /// Draw part of the prepared batch. The launcher's backdrop quad, when it lies inside
+    /// `vertices`, is drawn from its own texture between the runs before and after it.
+    pub fn draw_range(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        batch: &HudBatch,
+        size: [u32; 2],
+        vertices: std::ops::Range<u32>,
+    ) {
+        if let Some(quad) = &self.backdrop_active
+            && self.backdrop.is_some()
+            && !size.contains(&0)
+            && vertices.start <= quad.start
+            && quad.end <= vertices.end
+        {
+            self.draw_runs(encoder, target, depth, batch, size, vertices.start..quad.start);
+            self.draw_backdrop(encoder, target);
+            self.draw_runs(encoder, target, depth, batch, size, quad.end..vertices.end);
+            return;
+        }
+        self.draw_runs(encoder, target, depth, batch, size, vertices);
+    }
     /// Draw part of the prepared batch, preserving its blend/depth runs.
     /// Consecutive `Blend::Depth` runs with pairwise-disjoint scissor rectangles
     /// share a single cleared depth pass to avoid redundant tile-memory loads on mobile GPUs.
-    pub fn draw_range(
+    fn draw_runs(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
@@ -3321,6 +3554,7 @@ mod tests {
                 game_time: 0.0,
                 blur_at: 0,
                 inline_profiles: Vec::new(),
+                backdrop: None,
                 glyph_scratch: Vec::new(),
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {

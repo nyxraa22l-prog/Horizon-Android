@@ -98,6 +98,8 @@ pub(crate) struct AnimState {
     pub toast_anim: f32,
     pub toast_key: String,
     pub account_card: bool,
+    pub bg_menu: bool,
+    pub bg_menu_at: std::time::Instant,
     pub account_card_at: std::time::Instant,
     pub toast_at: std::time::Instant,
     pub progress_smooth: f32,
@@ -127,6 +129,8 @@ impl Default for AnimState {
             toast_anim: 1.0,
             toast_key: String::new(),
             account_card: false,
+            bg_menu: false,
+            bg_menu_at: std::time::Instant::now(),
             account_card_at: std::time::Instant::now(),
             toast_at: std::time::Instant::now(),
             progress_smooth: 0.0,
@@ -390,6 +394,9 @@ pub(super) enum Action {
     ToggleSuperPerf,
     ToggleLanguage,
     AccountCard,
+    BgMenu,
+    BgUpload,
+    BgDefault,
     AccountCardClose,
     AccountAdd,
     ToggleBatteryPerf,
@@ -2124,18 +2131,23 @@ impl Launcher {
             }
             let shown = self.anim.toast_at.elapsed().as_secs_f32();
             if !status.is_empty() && shown < 4.5 {
-                let toast_w = (ui.measure(Face::Medium, 11.5, &status) + 56.0)
-                    .clamp(160.0, (w * 0.6).max(200.0));
+                let kind = if self.error.is_some() {
+                    2
+                } else if status.ends_with("...") || status.contains("...") {
+                    1
+                } else {
+                    0
+                };
                 let fade_in = (shown / 0.25).min(1.0);
                 let fade_out = ((4.5 - shown) / 0.4).clamp(0.0, 1.0);
-                let toast_y = 44.0 - (1.0 - fade_in) * 10.0;
-                ui.m3_snackbar_toast(
-                    w - toast_w - 12.0,
-                    toast_y,
-                    toast_w,
+                ui.notice_card(
+                    w - 12.0,
+                    44.0,
+                    (w * 0.6).clamp(200.0, 360.0),
                     &status,
-                    self.error.is_some(),
+                    kind,
                     fade_in.min(fade_out),
+                    1.0 - shown / 4.5,
                 );
             }
         }
@@ -2256,6 +2268,51 @@ impl Launcher {
         );
         ui.text(Face::Medium, 11.0, pill_x + 28.0, pill_y + 6.0, my3_text(), &name);
         self.targets.push((account_rect, Action::AccountCard));
+        if page == Page::Play && !self.login.visible {
+            // Background: round photo button at the bottom left, tap for the small menu.
+            let narrow = !home_character;
+            let (bx, by) = (12.0, if narrow { h - 74.0 } else { h - 40.0 });
+            if self.anim.bg_menu {
+                self.targets.push(([0.0, 0.0, w, h], Action::AccountCardClose));
+                let t = (self.anim.bg_menu_at.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+                let t = t * t * (3.0 - 2.0 * t);
+                let (cw, ch) = (176.0, 100.0);
+                let cy = by - ch - 6.0 + (1.0 - t) * 8.0;
+                ui.rounded(bx, cy, cw, ch, 14.0, color::with_alpha(my3_surface(), 0.98 * t));
+                ui.stroke_rounded(bx, cy, cw, ch, 14.0, 1.0, color::with_alpha(my3_border(), t));
+                ui.text(
+                    Face::SemiBold,
+                    12.0,
+                    bx + 12.0,
+                    cy + 9.0,
+                    color::with_alpha(my3_text(), t),
+                    "Ganti background",
+                );
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [bx + 10.0, cy + 32.0, cw - 20.0, 26.0],
+                    "Unggah foto atau GIF",
+                    Action::BgUpload,
+                    true,
+                );
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [bx + 10.0, cy + 64.0, cw - 20.0, 26.0],
+                    "Pakai bawaan LumiNyx",
+                    Action::BgDefault,
+                    false,
+                );
+            }
+            floating_icon(
+                &mut ui,
+                &mut self.targets,
+                [bx, by, 30.0, 30.0],
+                Icon::Monitor,
+                Action::BgMenu,
+            );
+        }
         if page == Page::Settings {
             floating_pill(
                 &mut ui,
@@ -7412,12 +7469,41 @@ impl Launcher {
                     self.login.choosing = false;
                 }
             }
+            Some(Action::BgMenu) => {
+                self.anim.bg_menu = !self.anim.bg_menu;
+                self.anim.bg_menu_at = std::time::Instant::now();
+                self.anim.account_card = false;
+            }
+            Some(Action::BgUpload) => {
+                self.anim.bg_menu = false;
+                match crate::documents::begin_into_dir(self.home.join("backgrounds")) {
+                    Ok(()) => {
+                        self.catalog.status =
+                            "Pilih foto (PNG/JPG) atau GIF untuk background.".into();
+                    }
+                    Err(error) => self.catalog.status = error,
+                }
+            }
+            Some(Action::BgDefault) => {
+                self.anim.bg_menu = false;
+                if let Ok(entries) = std::fs::read_dir(self.home.join("backgrounds")) {
+                    for entry in entries.flatten() {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+                horizon_client::ui_theme::set_custom_background(None);
+                self.catalog.status = "Background bawaan LumiNyx dipakai.".into();
+            }
             Some(Action::AccountCard) => {
                 self.anim.account_card = !self.anim.account_card;
                 self.anim.account_card_at = std::time::Instant::now();
+                self.anim.bg_menu = false;
                 self.login.refresh_status();
             }
-            Some(Action::AccountCardClose) => self.anim.account_card = false,
+            Some(Action::AccountCardClose) => {
+                self.anim.account_card = false;
+                self.anim.bg_menu = false;
+            }
             Some(Action::AccountAdd) => {
                 self.anim.account_card = false;
                 self.catalog.editing = None;
@@ -8680,7 +8766,6 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
 }
 
 /// Picture types accepted as the Custom background.
-#[allow(dead_code)]
 fn is_background_file(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -8692,7 +8777,6 @@ fn is_background_file(path: &std::path::Path) -> bool {
 }
 
 /// Whether a background picture has already been imported.
-#[allow(dead_code)]
 fn custom_background_file_exists(home: &std::path::Path) -> bool {
     std::fs::read_dir(home.join("backgrounds"))
         .map(|entries| entries.flatten().any(|entry| is_background_file(&entry.path())))
@@ -8701,9 +8785,31 @@ fn custom_background_file_exists(home: &std::path::Path) -> bool {
 
 /// While the Custom background is selected, watches `<home>/backgrounds` (every ~1.5 s) for
 /// the newest picture and decodes it on a worker thread. Videos are ignored.
-fn custom_background_poll(_home: &std::path::Path, _blur: u8) {
-    if !horizon_client::ui_theme::custom_background_loaded() {
+fn custom_background_poll(home: &std::path::Path, blur: u8) {
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+    static EMBEDDED: AtomicBool = AtomicBool::new(false);
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let has_file = {
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        match *last {
+            Some((at, has)) if at.elapsed() < Duration::from_millis(1200) => has,
+            _ => {
+                let has = custom_background_file_exists(home);
+                *last = Some((Instant::now(), has));
+                has
+            }
+        }
+    };
+    if has_file {
+        EMBEDDED.store(false, Ordering::Relaxed);
+        custom_background_poll_files(home, blur);
+    } else if !EMBEDDED.load(Ordering::Relaxed)
+        || !horizon_client::ui_theme::custom_background_loaded()
+    {
         horizon_client::ui_theme::set_custom_background(Some(embedded_background()));
+        EMBEDDED.store(true, Ordering::Relaxed);
     }
 }
 
@@ -8729,10 +8835,10 @@ fn embedded_background() -> horizon_client::ui_theme::CustomBackground {
         rows: ROWS as u32,
         frames,
         delays_ms,
+        image: None,
     }
 }
 
-#[allow(dead_code)]
 fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime};
@@ -8808,16 +8914,14 @@ fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
     });
 }
 
-/// Decodes a still picture into one 128x72 colour grid (centre-cropped to 16:9), optionally
-/// blurred.
-#[allow(dead_code)]
+/// Decodes a still picture at its own resolution (shrunk once to at most 1280 px on the
+/// longer side, never enlarged) for the GPU backdrop texture. The renderer cover-fits it.
 fn decode_custom_picture(
     path: &std::path::Path,
-    blur: u8,
+    _blur: u8,
 ) -> std::result::Result<horizon_client::ui_theme::CustomBackground, String> {
-    use image::imageops;
-    const COLS: u32 = 128;
-    const ROWS: u32 = 72;
+    use image::imageops::FilterType;
+    const MAX_SIDE: u32 = 1280;
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > 20 * 1024 * 1024 {
         return Err("Picture is larger than 20 MB".into());
@@ -8828,28 +8932,31 @@ fn decode_custom_picture(
         .map_err(|e| e.to_string())?
         .decode()
         .map_err(|e| e.to_string())?;
-    let mut small = picture
-        .resize_to_fill(COLS, ROWS, imageops::FilterType::Triangle)
-        .to_rgba8();
-    if blur > 0 {
-        small = imageops::blur(&small, f32::from(blur) * 1.2);
+    let picture = if picture.width() > MAX_SIDE || picture.height() > MAX_SIDE {
+        picture.resize(MAX_SIDE, MAX_SIDE, FilterType::Lanczos3)
+    } else {
+        picture
+    };
+    let mut rgba = picture.to_rgba8();
+    for pixel in rgba.pixels_mut() {
+        pixel.0[3] = 255;
     }
-    let cells = small
-        .pixels()
-        .map(|pixel| {
-            let [r, g, b, a] = pixel.0;
-            if a < 128 {
-                return 0;
-            }
-            let q = |v: u8| ((v >> 4) as u32) * 17;
-            (q(r) << 16) | (q(g) << 8) | q(b)
-        })
-        .collect();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return Err("Picture is empty".into());
+    }
     Ok(horizon_client::ui_theme::CustomBackground {
-        cols: COLS,
-        rows: ROWS,
-        frames: vec![cells],
-        delays_ms: vec![1000],
+        cols: 0,
+        rows: 0,
+        frames: Vec::new(),
+        delays_ms: Vec::new(),
+        image: Some(std::sync::Arc::new(horizon_client::hud::BackdropImage {
+            id: horizon_client::ui_theme::next_backdrop_id(),
+            width,
+            height,
+            frames: vec![rgba.into_raw()],
+            delays_ms: vec![1000],
+        })),
     })
 }
 
@@ -8872,15 +8979,13 @@ fn luminyx_logo(ui: &mut Ui, x: f32, y: f32, size: f32) -> bool {
         .is_some_and(|rgba| ui.image("luminyx-logo", 96, 96, rgba, x, y, size, size))
 }
 
-/// Decodes a GIF into at most 150 frames of an 80x45 colour grid (centre-cropped to 16:9,
-/// colours reduced to 12 bits so neighbouring cells merge into long runs).
-#[allow(dead_code)]
+/// Decodes a GIF into at most 48 frames, each shrunk once to at most 512 px on the longer
+/// side (never enlarged), for the GPU backdrop texture. The GPU smooths and cover-fits it.
 fn decode_custom_gif(
     path: &std::path::Path,
 ) -> std::result::Result<horizon_client::ui_theme::CustomBackground, String> {
     use image::{AnimationDecoder, imageops};
-    const COLS: u32 = 80;
-    const ROWS: u32 = 45;
+    const MAX_SIDE: u32 = 512;
     const MAX_FRAMES: usize = 48;
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > 40 * 1024 * 1024 {
@@ -8889,8 +8994,9 @@ fn decode_custom_gif(
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(file))
         .map_err(|e| e.to_string())?;
-    let mut frames: Vec<Vec<u32>> = Vec::new();
+    let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut delays_ms: Vec<u32> = Vec::new();
+    let mut target: Option<(u32, u32)> = None;
     for frame in decoder.into_frames().take(MAX_FRAMES) {
         let frame = frame.map_err(|e| e.to_string())?;
         let (numer, denom) = frame.delay().numer_denom_ms();
@@ -8900,34 +9006,36 @@ fn decode_custom_gif(
         if sw == 0 || sh == 0 {
             continue;
         }
-        let (cw, ch) = if sw * ROWS > sh * COLS {
-            ((sh * COLS / ROWS).max(1), sh)
+        let (tw, th) = *target.get_or_insert_with(|| {
+            let scale = (MAX_SIDE as f32 / sw.max(sh) as f32).min(1.0);
+            (
+                ((sw as f32 * scale).round() as u32).max(1),
+                ((sh as f32 * scale).round() as u32).max(1),
+            )
+        });
+        let mut small = if (sw, sh) == (tw, th) {
+            buffer
         } else {
-            (sw, (sw * ROWS / COLS).max(1))
+            imageops::resize(&buffer, tw, th, imageops::FilterType::Triangle)
         };
-        let cropped =
-            imageops::crop_imm(&buffer, (sw - cw) / 2, (sh - ch) / 2, cw, ch).to_image();
-        let small = imageops::resize(&cropped, COLS, ROWS, imageops::FilterType::Triangle);
-        let mut cells = Vec::with_capacity((COLS * ROWS) as usize);
-        for pixel in small.pixels() {
-            let [r, g, b, a] = pixel.0;
-            if a < 128 {
-                cells.push(0);
-                continue;
-            }
-            let q = |v: u8| ((v >> 4) as u32) * 17;
-            cells.push((q(r) << 16) | (q(g) << 8) | q(b));
+        for pixel in small.pixels_mut() {
+            pixel.0[3] = 255;
         }
-        frames.push(cells);
+        frames.push(small.into_raw());
         delays_ms.push(delay);
     }
-    if frames.is_empty() {
-        return Err("GIF has no frames".into());
-    }
+    let (width, height) = target.ok_or_else(|| "GIF has no frames".to_string())?;
     Ok(horizon_client::ui_theme::CustomBackground {
-        cols: COLS,
-        rows: ROWS,
-        frames,
-        delays_ms,
+        cols: 0,
+        rows: 0,
+        frames: Vec::new(),
+        delays_ms: Vec::new(),
+        image: Some(std::sync::Arc::new(horizon_client::hud::BackdropImage {
+            id: horizon_client::ui_theme::next_backdrop_id(),
+            width,
+            height,
+            frames,
+            delays_ms,
+        })),
     })
 }

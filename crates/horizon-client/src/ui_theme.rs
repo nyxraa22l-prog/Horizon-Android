@@ -2093,6 +2093,102 @@ impl<'a> Ui<'a> {
         }
     }
 
+    /// Notification card: a round status icon, a bold title, a short description (up to two
+    /// lines) and a thin bar that runs out as the card is about to disappear.
+    /// `kind`: 0 success, 1 info, 2 error. `fade` is 0..1 (in and out); `life` is 1 -> 0.
+    #[allow(clippy::too_many_arguments)]
+    pub fn notice_card(
+        &mut self,
+        right: f32,
+        y: f32,
+        max_w: f32,
+        text: &str,
+        kind: u8,
+        fade: f32,
+        life: f32,
+    ) {
+        if text.trim().is_empty() || max_w <= 120.0 {
+            return;
+        }
+        let theme = active_theme();
+        let a = fade.clamp(0.0, 1.0);
+        let accent = match kind {
+            2 => theme.danger,
+            1 => theme.accent,
+            _ => color::hex(0x59D98E, 255),
+        };
+        let shown = i18n::tr(text).into_owned();
+        // "Title: details" or "Title. details" -> title and description.
+        let (title, body) = match shown.find(": ").or_else(|| shown.find(". ")) {
+            Some(i) if i >= 4 && i + 2 < shown.len() => {
+                (shown[..i].to_owned(), shown[i + 2..].trim().to_owned())
+            }
+            _ => (shown.clone(), String::new()),
+        };
+        let text_w = (max_w - 58.0).max(80.0);
+        let title = self.fit_text(Face::SemiBold, 12.0, &title, text_w);
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for word in body.split_whitespace() {
+            let trial = if current.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{current} {word}")
+            };
+            if self.measure(Face::Regular, 11.0, &trial) > text_w && !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+                current = word.to_owned();
+            } else {
+                current = trial;
+            }
+            if lines.len() == 2 {
+                break;
+            }
+        }
+        if lines.len() < 2 && !current.is_empty() {
+            lines.push(current);
+        }
+        if let Some(last) = lines.get_mut(1) {
+            *last = self.fit_text(Face::Regular, 11.0, last, text_w);
+        }
+        let widest = lines
+            .iter()
+            .map(|l| self.measure(Face::Regular, 11.0, l))
+            .fold(self.measure(Face::SemiBold, 12.0, &title), f32::max);
+        let w = (widest + 58.0).clamp(170.0, max_w);
+        let h = 38.0 + lines.len() as f32 * 14.0 + 4.0;
+        let h = if lines.is_empty() { 40.0 } else { h - 4.0 };
+        let x = right - w + (1.0 - a) * 14.0;
+        let al = |c: u32, k: f32| color::with_alpha(c, (k * a).clamp(0.0, 1.0));
+        self.rounded(x, y, w, h, 12.0, al(theme.surface_bright, 0.98));
+        self.stroke_rounded(x, y, w, h, 12.0, 1.0, al(accent, 0.55));
+        self.rounded(x + 10.0, y + 9.0, 24.0, 24.0, 12.0, al(accent, 0.22));
+        self.icon(
+            if kind == 2 {
+                Icon::Close
+            } else {
+                Icon::Check
+            },
+            x + 15.0,
+            y + 14.0,
+            14.0,
+            al(accent, 1.0),
+        );
+        self.text(Face::SemiBold, 12.0, x + 44.0, y + 8.0, al(theme.text_primary, 1.0), &title);
+        for (i, line) in lines.iter().enumerate() {
+            self.text(
+                Face::Regular,
+                11.0,
+                x + 44.0,
+                y + 25.0 + i as f32 * 14.0,
+                al(theme.text_muted, 1.0),
+                line,
+            );
+        }
+        let bar = ((w - 24.0) * life.clamp(0.0, 1.0)).max(0.0);
+        self.rounded(x + 12.0, y + h - 5.0, bar, 2.0, 1.0, al(accent, 0.85));
+    }
+
     /// Material 2026 (M3 Expressive) Floating Snackbar / Status Banner:
     /// Renders an elevated tonal floating status bar with a leading status icon and spring entrance.
     pub fn m3_snackbar_toast(
@@ -3383,7 +3479,9 @@ impl<'a> Ui<'a> {
         if w <= 0.0 || h <= 0.0 {
             return;
         }
+        let start_of_fill = self.batch.vertices.len();
         self.fill(x, y, w, h, color::hex(0x0B1016, 255));
+        let end_of_fill = self.batch.vertices.len();
         let background = CUSTOM_BACKGROUND
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -3391,8 +3489,55 @@ impl<'a> Ui<'a> {
         let Some(background) = background else {
             return;
         };
-        let total: u32 = background.delays_ms.iter().sum::<u32>().max(1);
         let animate = !(motion::reduced_motion() || motion::launcher_animations_disabled());
+        if let Some(image) = &background.image {
+            // The picture/GIF is drawn from its own texture at full resolution; the plain fill
+            // above stays underneath as the fallback and the draw replaces it on the GPU.
+            if self.clip.is_none() && end_of_fill.wrapping_sub(start_of_fill) == 6 {
+                let total: u32 = image.delays_ms.iter().sum::<u32>().max(1);
+                let now_ms: u32 = if animate && image.frames.len() > 1 {
+                    (START.get_or_init(Instant::now).elapsed().as_millis() % total as u128) as u32
+                } else {
+                    0
+                };
+                let mut frame = 0usize;
+                let mut elapsed = 0u32;
+                for (i, delay) in image.delays_ms.iter().enumerate() {
+                    elapsed += *delay;
+                    if now_ms < elapsed {
+                        frame = i;
+                        break;
+                    }
+                }
+                // Cover-fit: crop the picture's longer side to the destination's aspect.
+                let quad_aspect = w / h;
+                let image_aspect = image.width.max(1) as f32 / image.height.max(1) as f32;
+                let (fu, fv) = if image_aspect > quad_aspect {
+                    (quad_aspect / image_aspect, 1.0)
+                } else {
+                    (1.0, image_aspect / quad_aspect)
+                };
+                let range = start_of_fill as u32..end_of_fill as u32;
+                let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+                for v in &self.batch.vertices[start_of_fill..end_of_fill] {
+                    x0 = x0.min(v.pos[0]);
+                    y0 = y0.min(v.pos[1]);
+                    x1 = x1.max(v.pos[0]);
+                    y1 = y1.max(v.pos[1]);
+                }
+                self.batch.backdrop = Some(crate::hud::BackdropDraw {
+                    image: image.clone(),
+                    frame,
+                    range,
+                    rect: [x0, y0, x1, y1],
+                    uv: [(1.0 - fu) * 0.5, (1.0 - fv) * 0.5, (1.0 + fu) * 0.5, (1.0 + fv) * 0.5],
+                });
+            }
+            let dim = u32::from(CUSTOM_DIM.load(std::sync::atomic::Ordering::Relaxed));
+            self.fill(x, y, w, h, color::hex(0x000000, (dim * 255 / 100).min(255) as u8));
+            return;
+        }
+        let total: u32 = background.delays_ms.iter().sum::<u32>().max(1);
         let now_ms: u32 = if animate {
             (START.get_or_init(Instant::now).elapsed().as_millis() % total as u128) as u32
         } else {
@@ -4350,6 +4495,27 @@ pub struct CustomBackground {
     pub rows: u32,
     pub frames: Vec<Vec<u32>>,
     pub delays_ms: Vec<u32>,
+    /// A full-resolution picture drawn from its own GPU texture. When set it replaces the
+    /// colour grid above (which is then empty or only a fallback).
+    pub image: Option<std::sync::Arc<crate::hud::BackdropImage>>,
+}
+
+/// Whether the loaded background has more than one frame (so it needs steady redraws).
+pub fn custom_background_animated() -> bool {
+    CUSTOM_BACKGROUND
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|b| match &b.image {
+            Some(image) => image.frames.len() > 1,
+            None => b.frames.len() > 1,
+        })
+}
+
+/// A fresh id for each decoded picture, so the renderer knows to re-create its texture.
+pub fn next_backdrop_id() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 static CUSTOM_BACKGROUND: std::sync::Mutex<Option<std::sync::Arc<CustomBackground>>> =
@@ -4997,6 +5163,39 @@ pub mod i18n {
         "Darken the background so text stays readable (0-80%)" => Some("Gelapkan background supaya teks tetap terbaca (0-80%)"),
         "Manage saves, resource packs and mods in Android Files" => Some("Kelola save, resource pack, dan mod di Android Files"),
         "Display, resolution & renderer pipeline" => Some("Layar, resolusi, dan renderer"),
+            "Battery Performance Mode enabled: 60 FPS cap with VSync and balanced workers." => Some("Mode performa baterai aktif: batas 60 FPS dengan VSync dan worker seimbang."),
+            "Built-in profile root folders cannot be deleted." => Some("Folder utama profil bawaan tidak bisa dihapus."),
+            "Built-in profile root folders cannot be renamed." => Some("Folder utama profil bawaan tidak bisa diganti namanya."),
+            "Chunk worker ceiling saved. Applies on the next Play; other engine threads are unchanged." => Some("Batas worker chunk tersimpan. Berlaku di Main berikutnya."),
+            "Custom theme color applied and saved." => Some("Warna tema kustom diterapkan dan disimpan."),
+            "Disposable cache budget saved. Applies on next Play; not a total RAM or VRAM limit." => Some("Batas cache tersimpan. Berlaku di Main berikutnya."),
+            "Download cancelled" => Some("Unduhan dibatalkan"),
+            "Download cancelled." => Some("Unduhan dibatalkan."),
+            "Ely.by cloud skins are managed at ely.by. Custom capes can be applied locally." => Some("Skin cloud Ely.by diatur di ely.by. Cape kustom bisa dipakai secara lokal."),
+            "Game files opened. Worlds, mods, packs, shaders and reports are available here." => Some("File game dibuka. Dunia, mod, pack, shader, dan laporan ada di sini."),
+            "In-game animations disabled (static textures, instant FOV/menus, no view bobbing)." => Some("Animasi dalam game dimatikan."),
+            "In-game animations enabled." => Some("Animasi dalam game dinyalakan."),
+            "Max FPS Mode disabled (balanced 120 FPS default restored)." => Some("Mode FPS maksimum dimatikan (kembali ke 120 FPS seimbang)."),
+            "Max FPS Mode enabled: 260 FPS uncapped with VSync disabled and high-refresh requested." => Some("Mode FPS maksimum aktif: 260 FPS tanpa batas, VSync mati."),
+            "No Horizon shader packs match this search. Try another query or import a .hshader." => Some("Tidak ada shader yang cocok. Coba kata lain atau impor .hshader."),
+            "No browser available to open Discord." => Some("Tidak ada browser untuk membuka Discord."),
+            "No browser available to open the repository." => Some("Tidak ada browser untuk membuka repositori."),
+            "Only an explicitly selected regular add-on file can be removed" => Some("Hanya file add-on yang dipilih yang bisa dihapus"),
+            "Open system Files > LumiNyx Launcher > Worlds. Copy complete world folders while the game is closed." => Some("Buka Files > LumiNyx Launcher > Worlds. Salin folder dunia saat game tertutup."),
+            "Preparing local diagnostic ZIP. No upload; review before sharing." => Some("Menyiapkan ZIP diagnostik lokal. Tidak diunggah."),
+            "Reports are saved under LumiNyx Launcher > Reports." => Some("Laporan tersimpan di LumiNyx Launcher > Reports."),
+            "Selection saved for the next game launch" => Some("Pilihan tersimpan untuk peluncuran berikutnya"),
+            "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching." => Some("Mode performa super aktif: culling chunk cepat dan partikel minimal."),
+            "The selected account changed. Choose Play again." => Some("Akun yang dipilih berubah. Tekan Main lagi."),
+            "The selected account changed. Open the gallery again." => Some("Akun yang dipilih berubah. Buka galeri lagi."),
+            "This APK is missing its engine data. Install a complete build." => Some("APK ini kehilangan data mesin. Pasang build yang lengkap."),
+            "This name is local; it is not an online identity." => Some("Nama ini hanya lokal, bukan identitas online."),
+            "Skin installed" => Some("Skin dipasang"),
+            "Skin imported" => Some("Skin diimpor"),
+            "Pilih foto (PNG/JPG) atau GIF untuk background." => Some("Pilih foto (PNG/JPG) atau GIF untuk background."),
+            "Unggah foto atau GIF" => Some("Unggah foto atau GIF"),
+            "Pakai bawaan LumiNyx" => Some("Pakai bawaan LumiNyx"),
+            "Ganti background" => Some("Ganti background"),
             _ => None,
         }
     }
