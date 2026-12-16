@@ -64,6 +64,11 @@ pub struct Pose {
     pub lift_l: f32,
     pub leg_r: f32,
     pub leg_l: f32,
+    /// Elbow (forward) and knee (backward) bend, in degrees, never negative.
+    pub elbow_r: f32,
+    pub elbow_l: f32,
+    pub knee_r: f32,
+    pub knee_l: f32,
 }
 #[derive(Clone, Copy, Default)]
 struct Xform {
@@ -87,6 +92,17 @@ impl Pose {
             _ => None,
         }
     }
+    /// Rotation of the lower half of a limb around its elbow or knee.
+    fn lower(&self, index: usize, arm: f32) -> Option<Xform> {
+        let at = |pivot: [f32; 3], rx: f32| Some(Xform { pivot, rx, ..Default::default() });
+        match index {
+            2 => at([-4.0 - arm / 2.0, 18.0, 0.0], self.elbow_r),
+            3 => at([4.0 + arm / 2.0, 18.0, 0.0], self.elbow_l),
+            4 => at([-2.0, 6.0, 0.0], -self.knee_r),
+            5 => at([2.0, 6.0, 0.0], -self.knee_l),
+            _ => None,
+        }
+    }
     /// Applied to every part after its own rotation: torso twist and bounce.
     fn whole(&self) -> Option<Xform> {
         if self.body_yaw == 0.0 && self.bob == 0.0 {
@@ -106,6 +122,7 @@ struct Raster {
     depth: Vec<f32>,
     camera: Camera,
     xform: Option<Xform>,
+    xform2: Option<Xform>,
     whole: Option<Xform>,
 }
 fn turn(t: Option<Xform>, p: [f32; 3]) -> [f32; 3] {
@@ -130,7 +147,7 @@ fn turn(t: Option<Xform>, p: [f32; 3]) -> [f32; 3] {
 }
 impl Raster {
     fn posed(&self, p: [f32; 3]) -> [f32; 3] {
-        turn(self.whole, turn(self.xform, p))
+        turn(self.whole, turn(self.xform, turn(self.xform2, p)))
     }
     fn project(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let (s, c) = self.camera.yaw.to_radians().sin_cos();
@@ -231,31 +248,47 @@ impl Raster {
         inflate: f32,
         reverse_depth: bool,
     ) {
+        self.cuboid_band(texture, center, dimensions, uv, inflate, reverse_depth, None);
+    }
+    /// `band` = (distance from the top, height): draws only that horizontal slice of the box.
+    #[allow(clippy::too_many_arguments)]
+    fn cuboid_band(
+        &mut self,
+        texture: &RgbaImage,
+        center: [f32; 3],
+        dimensions: [f32; 3],
+        uv: [f32; 2],
+        inflate: f32,
+        reverse_depth: bool,
+        band: Option<(f32, f32)>,
+    ) {
         let [w, h, d] = dimensions;
         let [cx, cy, cz] = center;
+        let (off, bh) = band.unwrap_or((0.0, h));
+        let top = cy + h / 2.0 - off;
         let (x0, x1) = (cx - w / 2.0 - inflate, cx + w / 2.0 + inflate);
-        let (y0, y1) = (cy - h / 2.0 - inflate, cy + h / 2.0 + inflate);
+        let (y0, y1) = (top - bh - inflate, top + inflate);
         let (z0, z1) = (cz - d / 2.0 - inflate, cz + d / 2.0 + inflate);
         let [u, v] = uv;
-        let mut faces = [
+        let faces = [
             (
                 [[x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0]],
-                [u + d, v + d, w, h],
+                [u + d, v + d + off, w, bh],
                 1.0,
             ),
             (
                 [[x1, y1, z0], [x1, y1, z1], [x1, y0, z1], [x1, y0, z0]],
-                [u + d + w, v + d, d, h],
+                [u + d + w, v + d + off, d, bh],
                 0.78,
             ),
             (
                 [[x1, y1, z1], [x0, y1, z1], [x0, y0, z1], [x1, y0, z1]],
-                [u + d + w + d, v + d, w, h],
+                [u + d + w + d, v + d + off, w, bh],
                 0.9,
             ),
             (
                 [[x0, y1, z1], [x0, y1, z0], [x0, y0, z0], [x0, y0, z1]],
-                [u, v + d, d, h],
+                [u, v + d + off, d, bh],
                 0.82,
             ),
             (
@@ -269,6 +302,13 @@ impl Raster {
                 0.65,
             ),
         ];
+        let mut faces: Vec<_> = faces.into_iter().collect();
+        if off > 0.0 {
+            faces.remove(4);
+        }
+        if off + bh < h - 0.01 {
+            faces.pop();
+        }
         if reverse_depth {
             for (points, _, _) in &mut faces {
                 for point in points {
@@ -319,6 +359,7 @@ pub fn render_posed(
         depth: vec![f32::INFINITY; (width * height) as usize],
         camera,
         xform: None,
+        xform2: None,
         whole: pose.whole(),
     };
     let normalized = horizon_core::player_texture::process_legacy_skin(
@@ -381,18 +422,29 @@ pub fn render_posed(
     .into_iter()
     .enumerate()
     {
-        raster.xform = pose.part(index, arm);
-        raster.cuboid(skin, center, dimensions, uv, 0.0, false);
-        if let Some(uv) = outer {
-            raster.cuboid(
-                skin,
-                center,
-                dimensions,
-                uv,
-                if dimensions[1] == 8.0 { 0.5 } else { 0.25 },
-                false,
-            );
+        let limb = (2..=5).contains(&index);
+        let bands: &[(Option<(f32, f32)>, bool)] = if limb {
+            &[(Some((0.0, 6.0)), false), (Some((6.0, 6.0)), true)]
+        } else {
+            &[(None, false)]
+        };
+        for &(band, lower) in bands {
+            raster.xform = pose.part(index, arm);
+            raster.xform2 = if lower { pose.lower(index, arm) } else { None };
+            raster.cuboid_band(skin, center, dimensions, uv, 0.0, false, band);
+            if let Some(uv) = outer {
+                raster.cuboid_band(
+                    skin,
+                    center,
+                    dimensions,
+                    uv,
+                    if dimensions[1] == 8.0 { 0.5 } else { 0.25 },
+                    false,
+                    band,
+                );
+            }
         }
+        raster.xform2 = None;
     }
     raster.xform = None;
     if let Some(cape) = cape {

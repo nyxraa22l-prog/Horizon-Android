@@ -1168,6 +1168,8 @@ impl<'a> Ui<'a> {
     }
 
     pub fn fit_text(&self, face: Face, size: f32, text: &str, width: f32) -> String {
+        let translated = i18n::tr(text);
+        let text: &str = &translated;
         if text.is_empty() || width <= 0.0 {
             return String::new();
         }
@@ -2365,6 +2367,8 @@ impl<'a> Ui<'a> {
     // ---- text ----
     /// The advance of `text` in dp.
     pub fn measure(&self, face: Face, size: f32, text: &str) -> f32 {
+        let translated = i18n::tr(text);
+        let text: &str = &translated;
         let px = self.snap_font_px(size);
         with_cache(self.atlas, |c| {
             let font = c.fonts.face(face);
@@ -2395,6 +2399,8 @@ impl<'a> Ui<'a> {
         color: u32,
         text: &str,
     ) -> f32 {
+        let translated = i18n::tr(text);
+        let text: &str = &translated;
         let (dy, alpha) = self.stagger_transform(x, y, 60.0, line);
         let y = y + dy;
         let color = if alpha < 0.999 {
@@ -2500,6 +2506,26 @@ impl<'a> Ui<'a> {
     ) {
         let w = self.measure(face, size, text);
         self.text(face, size, cx - w / 2.0, y, color, text);
+    }
+
+    /// Rectangle in dp with a colour per corner (top-left, top-right, bottom-right,
+    /// bottom-left), blended smoothly. Skipped when it is fully outside the clip.
+    pub fn fill_corners(&mut self, x: f32, y: f32, w: f32, h: f32, colors: [u32; 4]) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (x0, y0, x1, y1) = (self.px_x(x), self.px_y(y), self.px_x(x + w), self.px_y(y + h));
+        if let Some([cx0, cy0, cx1, cy1]) = self.clip
+            && (x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1)
+        {
+            return;
+        }
+        let s = self.scale;
+        self.batch.fill_corners(
+            self.atlas,
+            (x0 / s, y0 / s, (x1 - x0) / s, (y1 - y0) / s),
+            colors,
+        );
     }
 
     /// Filled axis-aligned rectangle in dp.
@@ -3386,33 +3412,70 @@ impl<'a> Ui<'a> {
         let Some(frame) = background.frames.get(index) else {
             return;
         };
-        if cols == 0 || rows == 0 || frame.len() < cols * rows {
+        if cols < 2 || rows < 2 || frame.len() < cols * rows {
             return;
         }
+        // Blend into the next frame so a low frame rate still moves smoothly.
+        let next_index = (index + 1) % background.frames.len();
+        let frame_start = elapsed.saturating_sub(background.delays_ms[index]);
+        let frac = if animate && background.frames.len() > 1 {
+            ((now_ms.saturating_sub(frame_start)) as f32
+                / background.delays_ms[index].max(1) as f32)
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let next = background
+            .frames
+            .get(next_index)
+            .filter(|f| f.len() >= cols * rows)
+            .unwrap_or(frame);
         let cell = (w / cols as f32).max(h / rows as f32);
         let ox = x + (w - cell * cols as f32) * 0.5;
         let oy = y + (h - cell * rows as f32) * 0.5;
+        // Colour of each grid corner: the average of the (up to four) cells that meet there,
+        // so neighbouring cells blend instead of showing hard blocks.
+        let channel = |rgb: u32, shift: u32| ((rgb >> shift) & 0xFF) as f32;
+        let vertex = |vx: usize, vy: usize| -> u32 {
+            let (mut r, mut g, mut b, mut n) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+            for (cx, cy) in [(vx.wrapping_sub(1), vy.wrapping_sub(1)), (vx, vy.wrapping_sub(1)), (vx.wrapping_sub(1), vy), (vx, vy)] {
+                if cx < cols && cy < rows {
+                    let i = cy * cols + cx;
+                    let (p, q) = (frame[i], next[i]);
+                    r += channel(p, 16) * (1.0 - frac) + channel(q, 16) * frac;
+                    g += channel(p, 8) * (1.0 - frac) + channel(q, 8) * frac;
+                    b += channel(p, 0) * (1.0 - frac) + channel(q, 0) * frac;
+                    n += 1.0;
+                }
+            }
+            let n = n.max(1.0);
+            color::hex(
+                ((r / n).round() as u32) << 16 | ((g / n).round() as u32) << 8 | (b / n).round() as u32,
+                255,
+            )
+        };
+        let mut previous: Vec<u32> = (0..=cols).map(|vx| vertex(vx, 0)).collect();
         for row in 0..rows {
             let y0 = oy + row as f32 * cell;
             let y1 = oy + (row + 1) as f32 * cell;
-            if y1 < y || y0 > y + h {
-                continue;
-            }
-            let line = &frame[row * cols..(row + 1) * cols];
-            let mut start = 0usize;
-            while start < cols {
-                let rgb = line[start];
-                let mut end = start + 1;
-                while end < cols && line[end] == rgb {
-                    end += 1;
+            let current: Vec<u32> = (0..=cols).map(|vx| vertex(vx, row + 1)).collect();
+            if y1 >= y && y0 <= y + h {
+                for col in 0..cols {
+                    let x0 = ox + col as f32 * cell;
+                    let x1 = ox + (col + 1) as f32 * cell;
+                    if x1 < x || x0 > x + w {
+                        continue;
+                    }
+                    self.fill_corners(
+                        x0,
+                        y0,
+                        x1 - x0 + 0.5,
+                        y1 - y0 + 0.5,
+                        [previous[col], previous[col + 1], current[col + 1], current[col]],
+                    );
                 }
-                let x0 = ox + start as f32 * cell;
-                let x1 = ox + end as f32 * cell;
-                if x1 >= x && x0 <= x + w {
-                    self.fill(x0, y0, x1 - x0, y1 - y0, color::hex(rgb, 255));
-                }
-                start = end;
             }
+            previous = current;
         }
         let dim = u32::from(CUSTOM_DIM.load(std::sync::atomic::Ordering::Relaxed));
         self.fill(x, y, w, h, color::hex(0x000000, (dim * 255 / 100).min(255) as u8));
@@ -4656,5 +4719,285 @@ mod tests {
         let grad = cfg.resolve();
         assert!(grad.is_gradient);
         assert_ne!(grad.bg_solid >> 24, 0, "solid fallback is always opaque");
+    }
+}
+
+/// Indonesian UI text. Strings are looked up as written in English; anything unknown stays as is.
+pub mod i18n {
+    use std::borrow::Cow;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static INDONESIAN: AtomicBool = AtomicBool::new(true);
+    pub fn set_indonesian(on: bool) {
+        INDONESIAN.store(on, Ordering::Relaxed);
+    }
+    pub fn indonesian() -> bool {
+        INDONESIAN.load(Ordering::Relaxed)
+    }
+    pub fn tr(text: &str) -> Cow<'_, str> {
+        if !indonesian() || text.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        match lookup(text) {
+            Some(t) => Cow::Borrowed(t),
+            None => Cow::Borrowed(text),
+        }
+    }
+    fn lookup(text: &str) -> Option<&'static str> {
+        match text {
+        "OFF" => Some("MATI"),
+        "Cancel" => Some("Batal"),
+        "Export" => Some("Ekspor"),
+        "Delete" => Some("Hapus"),
+        "Close" => Some("Tutup"),
+        "Verify" => Some("Verifikasi"),
+        "Rename" => Some("Ganti nama"),
+        "Back" => Some("Kembali"),
+        "ACTIVE" => Some("AKTIF"),
+        "Username or email" => Some("Username atau email"),
+        "Typing Name..." => Some("Mengetik nama..."),
+        "Typing Desc..." => Some("Mengetik deskripsi..."),
+        "Signing in..." => Some("Sedang masuk..."),
+        "Saved Accounts" => Some("Akun tersimpan"),
+        "Saved accounts" => Some("Akun tersimpan"),
+        "Password" => Some("Kata sandi"),
+        "Offline" => Some("Offline"),
+        "Offline profile" => Some("Profil offline"),
+        "Metadata" => Some("Metadata"),
+        "Light" => Some("Terang"),
+        "Install" => Some("Pasang"),
+        "Import" => Some("Impor"),
+        "File Manager" => Some("Pengelola file"),
+        "Extract" => Some("Ekstrak"),
+        "Export ZIP" => Some("Ekspor ZIP"),
+        "Download" => Some("Unduh"),
+        "Done" => Some("Selesai"),
+        "Done editing" => Some("Selesai mengedit"),
+        "Disable In-Game Animations" => Some("Matikan animasi dalam game"),
+        "Dark" => Some("Gelap"),
+        "Your accounts" => Some("Akun kamu"),
+        "Your account is saved on this device. Sessions renew automatically." => Some("Akun kamu tersimpan di perangkat ini. Sesi diperbarui otomatis."),
+        "Xbox and Minecraft profile" => Some("Profil Xbox dan Minecraft"),
+        "Xbox & Minecraft" => Some("Xbox dan Minecraft"),
+        "World backup & file manager" => Some("Cadangan dunia dan pengelola file"),
+        "World Files" => Some("File dunia"),
+        "What's New in this release:" => Some("Yang baru di rilis ini:"),
+        "Virtual Cursor Scale" => Some("Ukuran kursor virtual"),
+        "View Summary" => Some("Lihat ringkasan"),
+        "Use offline account" => Some("Pakai akun offline"),
+        "Upload" => Some("Unggah"),
+        "Update & Install" => Some("Perbarui dan pasang"),
+        "Two-factor code" => Some("Kode dua langkah"),
+        "Toggle Sprint Mode" => Some("Mode lari (toggle)"),
+        "This folder is empty" => Some("Folder ini kosong"),
+        "Theme reset to LumiNyx default." => Some("Tema dikembalikan ke LumiNyx."),
+        "Telemetry & Saves" => Some("Telemetri dan penyimpanan"),
+        "Syncing account session & skins..." => Some("Menyinkronkan sesi akun dan skin..."),
+        "Syncing Modrinth details..." => Some("Menyinkronkan detail Modrinth..."),
+        "Sync..." => Some("Sinkron..."),
+        "Switch profile" => Some("Ganti profil"),
+        "Switch Microsoft account" => Some("Ganti akun Microsoft"),
+        "Super Performance Mode" => Some("Mode performa super"),
+        "Super Performance Mode disabled." => Some("Mode performa super dimatikan."),
+        "Super Perf" => Some("Super Perf"),
+        "Super Perf Active" => Some("Super Perf aktif"),
+        "Standard touch pipeline active." => Some("Pipeline sentuh standar aktif."),
+        "Split Touch (Aim & Look)" => Some("Sentuh terpisah (bidik dan lihat)"),
+        "Singleplayer / Tap to set" => Some("Singleplayer / ketuk untuk atur"),
+        "Simulation Distance" => Some("Jarak simulasi"),
+        "Signed out. Offline play is available." => Some("Sudah keluar. Main offline tersedia."),
+        "Sign out" => Some("Keluar"),
+        "Sign Out" => Some("Keluar"),
+        "Sign in with browser" => Some("Masuk lewat browser"),
+        "Sign in to Ely.by" => Some("Masuk ke Ely.by"),
+        "Sign in before synchronizing your cloud appearance." => Some("Masuk dulu sebelum menyinkronkan tampilan cloud."),
+        "Set a local username for singleplayer worlds and offline LAN sessions" => Some("Atur username lokal untuk dunia singleplayer dan LAN offline"),
+        "Sensitivity (Touch Look Speed)" => Some("Sensitivitas (kecepatan lihat sentuh)"),
+        "Select one or more items to delete." => Some("Pilih satu atau lebih item untuk dihapus."),
+        "Select a skin first." => Some("Pilih skin dulu."),
+        "Select a single file or folder to rename." => Some("Pilih satu file atau folder untuk diganti namanya."),
+        "Select a local skin before uploading to your Microsoft profile." => Some("Pilih skin lokal dulu sebelum diunggah ke profil Microsoft."),
+        "Sedang dipakai" => Some("Sedang dipakai"),
+        "Sebelumnya" => Some("Sebelumnya"),
+        "Search installed mods, packs & shaders..." => Some("Cari mod, pack, dan shader terpasang..."),
+        "Screenshots" => Some("Tangkapan layar"),
+        "Screen orientation" => Some("Orientasi layar"),
+        "Save" => Some("Simpan"),
+        "Save Name" => Some("Simpan nama"),
+        "SIGN-IN CODE" => Some("KODE MASUK"),
+        "SERVER IP" => Some("IP SERVER"),
+        "Runtime Healthy" => Some("Runtime sehat"),
+        "Retry installation" => Some("Coba pasang lagi"),
+        "Resume" => Some("Lanjutkan"),
+        "Restart browser sign-in" => Some("Ulangi masuk lewat browser"),
+        "Reset" => Some("Atur ulang"),
+        "Reset Default" => Some("Kembalikan default"),
+        "Requesting a sign-in code..." => Some("Meminta kode masuk..."),
+        "Repository opened in browser." => Some("Repositori dibuka di browser."),
+        "Reports opened in Files. Copy or share a report from there." => Some("Laporan dibuka di Files. Salin atau bagikan dari sana."),
+        "Replace Existing Control Preset?" => Some("Ganti preset kontrol yang ada?"),
+        "Render Distance" => Some("Jarak render"),
+        "Rename File or Folder" => Some("Ganti nama file atau folder"),
+        "Refresh" => Some("Segarkan"),
+        "Record gameplay performance" => Some("Rekam performa gameplay"),
+        "Ready" => Some("Siap"),
+        "Quick-join server address" => Some("Alamat server gabung cepat"),
+        "Protected" => Some("Dilindungi"),
+        "Profile File Manager" => Some("Pengelola file profil"),
+        "Player name" => Some("Nama pemain"),
+        "Pause" => Some("Jeda"),
+        "Paste" => Some("Tempel"),
+        "Pakai" => Some("Pakai"),
+        "Optional" => Some("Opsional"),
+        "Open browser" => Some("Buka browser"),
+        "Open Reports" => Some("Buka laporan"),
+        "Open Files" => Some("Buka Files"),
+        "Open Editor" => Some("Buka editor"),
+        "Open game & world folders" => Some("Buka folder game dan dunia"),
+        "Offline player" => Some("Pemain offline"),
+        "Offline Profile" => Some("Profil offline"),
+        "Offline Player Profile" => Some("Profil pemain offline"),
+        "Offline / Sign in" => Some("Offline / Masuk"),
+        "Off" => Some("Mati"),
+        "No local add-ons installed yet" => Some("Belum ada add-on lokal terpasang"),
+        "No installed add-ons match your filter" => Some("Tidak ada add-on terpasang yang cocok"),
+        "No additional description available." => Some("Tidak ada deskripsi tambahan."),
+        "New Folder" => Some("Folder baru"),
+        "Movement Control Scheme" => Some("Skema kontrol gerak"),
+        "Minecraft Video" => Some("Video Minecraft"),
+        "Microsoft account" => Some("Akun Microsoft"),
+        "Microsoft Sign-In" => Some("Masuk Microsoft"),
+        "Microsoft / Xbox Live" => Some("Microsoft / Xbox Live"),
+        "Menu Background Blur" => Some("Blur latar menu"),
+        "Max Framerate Ceiling" => Some("Batas FPS maksimum"),
+        "Max FPS" => Some("FPS maks"),
+        "Library" => Some("Pustaka"),
+        "Left-Handed HUD Mirroring" => Some("HUD cermin (kidal)"),
+        "Launching..." => Some("Meluncurkan..."),
+        "Launcher animations enabled." => Some("Animasi launcher dinyalakan."),
+        "Launcher animations disabled (instant page & modal transitions)." => Some("Animasi launcher dimatikan (transisi langsung)."),
+        "Launcher UI scale (Phone DPI)" => Some("Skala UI launcher (DPI HP)"),
+        "Latest" => Some("Terbaru"),
+        "Later" => Some("Nanti"),
+        "Invert Y-Axis" => Some("Balik sumbu Y"),
+        "Installed" => Some("Terpasang"),
+        "Install Now" => Some("Pasang sekarang"),
+        "Import skin" => Some("Import skin"),
+        "Import cape" => Some("Import cape"),
+        "Import Pack" => Some("Impor pack"),
+        "Import Mod" => Some("Impor mod"),
+        "Import JSON" => Some("Impor JSON"),
+        "Import Folder" => Some("Impor folder"),
+        "Import Controls" => Some("Impor kontrol"),
+        "Immersive fullscreen" => Some("Layar penuh imersif"),
+        "Horizon Built-in" => Some("Bawaan Horizon"),
+        "Haptic Touch Vibration" => Some("Getar sentuh"),
+        "HUD Button Scale" => Some("Ukuran tombol HUD"),
+        "Gyroscope Sensitivity" => Some("Sensitivitas giroskop"),
+        "Gyroscope Aiming" => Some("Bidik giroskop"),
+        "Graphics Quality Preset" => Some("Preset kualitas grafis"),
+        "Getting your game ready" => Some("Menyiapkan game kamu"),
+        "Game preparation cancelled." => Some("Persiapan game dibatalkan."),
+        "Folder" => Some("Folder"),
+        "Field of View (FOV)" => Some("Sudut pandang (FOV)"),
+        "Fast Chunk Mesh Upload Boost" => Some("Percepatan upload mesh chunk"),
+        "Export Save" => Some("Ekspor save"),
+        "Export Controls" => Some("Ekspor kontrol"),
+        "Exit" => Some("Keluar"),
+        "Exit LumiNyx Launcher?" => Some("Keluar dari LumiNyx Launcher?"),
+        "Enter preset name" => Some("Masukkan nama preset"),
+        "Enter new filename" => Some("Masukkan nama file baru"),
+        "Enter folder name" => Some("Masukkan nama folder"),
+        "Enter a name" => Some("Masukkan nama"),
+        "Engine Tuning" => Some("Penyetelan mesin"),
+        "Enabled" => Some("Aktif"),
+        "Edit (Pencil)" => Some("Edit (pensil)"),
+        "Downloading..." => Some("Mengunduh..."),
+        "Downloading add-on..." => Some("Mengunduh add-on..."),
+        "Download complete. Ready to install." => Some("Unduhan selesai. Siap dipasang."),
+        "Download Minecraft 26.3" => Some("Unduh Minecraft 26.3"),
+        "Display refresh rate" => Some("Refresh rate layar"),
+        "Display aspect ratio" => Some("Rasio layar"),
+        "Discord opened in browser." => Some("Discord dibuka di browser."),
+        "Disable Launcher Animations" => Some("Matikan animasi launcher"),
+        "Dipakai" => Some("Dipakai"),
+        "Details" => Some("Detail"),
+        "Delete selected item?" => Some("Hapus item yang dipilih?"),
+        "Customize Controls" => Some("Atur kontrol"),
+        "Create New Folder" => Some("Buat folder baru"),
+        "Create Folder" => Some("Buat folder"),
+        "Copy" => Some("Salin"),
+        "Copy code" => Some("Salin kode"),
+        "Copy code and open browser" => Some("Salin kode dan buka browser"),
+        "Content Library" => Some("Pustaka konten"),
+        "Confirm Delete" => Some("Konfirmasi hapus"),
+        "Clear" => Some("Bersihkan"),
+        "Choose how you want to play" => Some("Pilih cara bermain"),
+        "Choose an account or play offline" => Some("Pilih akun atau main offline"),
+        "Checking for updates..." => Some("Memeriksa pembaruan..."),
+        "Cape: Shown" => Some("Cape: Tampil"),
+        "Cape: Hidden" => Some("Cape: Sembunyi"),
+        "Battery Saver Active" => Some("Penghemat baterai aktif"),
+        "Battery Performance Mode" => Some("Mode performa baterai"),
+        "Battery Performance Mode disabled." => Some("Mode performa baterai dimatikan."),
+        "Balanced Default" => Some("Seimbang (default)"),
+        "Background dim" => Some("Gelap background"),
+        "Background blur" => Some("Blur background"),
+        "Available Versions" => Some("Versi tersedia"),
+        "Auto-Jump" => Some("Lompat otomatis"),
+        "Applied locally. The account's cloud profile is unchanged." => Some("Diterapkan secara lokal. Profil cloud akun tidak berubah."),
+        "Android ADPF Performance Hints" => Some("Petunjuk performa Android ADPF"),
+        "All" => Some("Semua"),
+        "Add account" => Some("Tambah akun"),
+        "Active game profile" => Some("Profil game aktif"),
+        "Accounts" => Some("Akun"),
+        "Accounts " => Some("Akun"),
+        "Choose a PNG image in Android Files." => Some("Pilih gambar PNG di Android Files."),
+        "Local override cleared. Using the default appearance." => Some("Penimpaan lokal dihapus. Memakai tampilan bawaan."),
+        "Cloud profile synchronized. Local overrides are kept separate." => Some("Profil cloud tersinkron. Penimpaan lokal tetap terpisah."),
+        "Using the account's cloud appearance. No cloud changes were made." => Some("Memakai tampilan cloud akun. Tidak ada perubahan di cloud."),
+        "Offline appearance is local to this installation." => Some("Tampilan offline hanya berlaku di instalasi ini."),
+        "Loading content catalog..." => Some("Memuat katalog konten..."),
+        "Contacting account service..." => Some("Menghubungi layanan akun..."),
+        "Code copied. Paste it on the Microsoft page." => Some("Kode disalin. Tempel di halaman Microsoft."),
+        "Could not copy the code. Try again." => Some("Gagal menyalin kode. Coba lagi."),
+        "Credentials go only to authserver.ely.by" => Some("Data masuk hanya dikirim ke authserver.ely.by"),
+        "Ely.by account" => Some("Akun Ely.by"),
+        "Ely.by Account" => Some("Akun Ely.by"),
+        "Ely.by Sign-In" => Some("Masuk Ely.by"),
+        "Alternative auth & 2FA" => Some("Autentikasi alternatif dan 2FA"),
+        "Leave two-factor code empty unless 2FA is enabled on Ely.by." => Some("Kosongkan kode dua langkah kecuali 2FA aktif di Ely.by."),
+        "A local name for single-player and LAN" => Some("Nama lokal untuk single-player dan LAN"),
+        "Sign in to use " => Some("Masuk untuk memakai "),
+        "Renderer" => Some("Renderer"),
+        "Settings" => Some("Pengaturan"),
+        "Play" => Some("Main"),
+        "PLAY" => Some("MAIN"),
+        "Mods" => Some("Mod"),
+        "Packs" => Some("Pack"),
+        "Shaders" => Some("Shader"),
+        "Skins" => Some("Skin"),
+        "Skin" => Some("Skin"),
+        "Cape" => Some("Cape"),
+        "Launcher" => Some("Launcher"),
+        "Video" => Some("Video"),
+        "Overview" => Some("Ringkasan"),
+        "Account" => Some("Akun"),
+        "Controls" => Some("Kontrol"),
+        "Performance" => Some("Performa"),
+        "Theme" => Some("Tema"),
+        "Language" => Some("Bahasa"),
+        "Import file" => Some("Impor file"),
+        "Open folder" => Some("Buka folder"),
+        "Search" => Some("Cari"),
+        "Next" => Some("Berikutnya"),
+        "Previous" => Some("Sebelumnya"),
+        "Background blur " => Some("Blur background"),
+        "Blur for your photo or GIF background (0-4)" => Some("Blur untuk background foto atau GIF (0-4)"),
+        "Darken the background so text stays readable (0-80%)" => Some("Gelapkan background supaya teks tetap terbaca (0-80%)"),
+        "Manage saves, resource packs and mods in Android Files" => Some("Kelola save, resource pack, dan mod di Android Files"),
+        "Display, resolution & renderer pipeline" => Some("Layar, resolusi, dan renderer"),
+            _ => None,
+        }
     }
 }

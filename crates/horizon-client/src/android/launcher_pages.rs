@@ -384,6 +384,7 @@ pub(super) enum Action {
     OpenReportsFolder,
     // Experimental settings actions
     ToggleSuperPerf,
+    ToggleLanguage,
     ToggleBatteryPerf,
     ToggleMaxFpsMode,
     ToggleZeroLatencyTouch,
@@ -1554,21 +1555,6 @@ impl Launcher {
             } else {
                 // Home: title in the middle, skin on the left, Play floating at the bottom.
                 let center_x = w * 0.5;
-                let is_custom = self.catalog.config.theme.background_mode
-                    == horizon_client::ui_theme::BackgroundMode::Custom;
-                let bg_label = if is_custom {
-                    "Ganti background"
-                } else {
-                    "Unggah background"
-                };
-                let bg_w = ui.measure(Face::Medium, 11.0, bg_label) + 26.0;
-                floating_pill(
-                    &mut ui,
-                    &mut self.targets,
-                    [w - bg_w - 12.0, 46.0, bg_w, 30.0],
-                    bg_label,
-                    Action::SetThemeBackgroundMode(horizon_client::ui_theme::BackgroundMode::Custom),
-                );
 
                 let title = "LumiNyx Launcher";
                 let title_size = if compact { 22.0 } else { 27.0 };
@@ -2135,7 +2121,7 @@ impl Launcher {
                     .clamp(160.0, (w * 0.6).max(200.0));
                 let fade_in = (shown / 0.25).min(1.0);
                 let fade_out = ((4.5 - shown) / 0.4).clamp(0.0, 1.0);
-                let toast_y = if page == Page::Play { 82.0 } else { 44.0 } - (1.0 - fade_in) * 10.0;
+                let toast_y = 44.0 - (1.0 - fade_in) * 10.0;
                 ui.m3_snackbar_toast(
                     w - toast_w - 12.0,
                     toast_y,
@@ -4985,26 +4971,22 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 13;
+                let count = 12;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 11.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 9.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 11.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 9.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
                 self.list_view = Some([list_top, list_bottom, max_scroll]);
 
-                let blur_str = format!("{}", c.theme.custom_blur);
-                let blur_frac = (c.theme.custom_blur as f32 / 4.0).clamp(0.0, 1.0);
-                let dim_str = format!("{}%", c.theme.custom_dim);
-                let dim_frac = (c.theme.custom_dim as f32 / 80.0).clamp(0.0, 1.0);
                 let ui_scale_str = format!("{} v", c.ui_scale_label());
                 let profile_str = format!("Profile {} v", c.profile + 1);
                 let input_str = format!("{} v", c.input_host.label());
@@ -5025,31 +5007,11 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 13] = [
+                let rows: [(&str, &str, SettingControl<'_>); 12] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
                         SettingControl::SectionHeader(c.theme.preset.label(), Icon::Settings),
-                    ),
-                    (
-                        "Background blur",
-                        "Blur for your photo or GIF background (0-4)",
-                        SettingControl::Slider {
-                            value_label: &blur_str,
-                            fraction: blur_frac,
-                            minus_action: Action::StepBgBlur(-1),
-                            plus_action: Action::StepBgBlur(1),
-                        },
-                    ),
-                    (
-                        "Background dim",
-                        "Darken the background so text stays readable (0-80%)",
-                        SettingControl::Slider {
-                            value_label: &dim_str,
-                            fraction: dim_frac,
-                            minus_action: Action::StepBgDim(-1),
-                            plus_action: Action::StepBgDim(1),
-                        },
                     ),
                     (
                         "Launcher UI scale (Phone DPI)",
@@ -5109,6 +5071,15 @@ impl Launcher {
                         "Open game & world folders",
                         "Manage saves, resource packs and mods in Android Files",
                         SettingControl::Button("Open Files", Action::GameFiles, false),
+                    ),
+                    (
+                        "Language",
+                        "Bahasa launcher: Indonesia atau English",
+                        SettingControl::Button(
+                            if c.language_id { "Indonesia" } else { "English" },
+                            Action::ToggleLanguage,
+                            false,
+                        ),
                     ),
                 ];
 
@@ -6810,6 +6781,11 @@ impl Launcher {
                 });
             }
             // Experimental settings mutations
+            Some(Action::ToggleLanguage) => {
+                self.catalog.config.language_id = !self.catalog.config.language_id;
+                horizon_client::ui_theme::i18n::set_indonesian(self.catalog.config.language_id);
+                self.catalog.config.save(&self.home)?;
+            }
             Some(Action::ToggleSuperPerf) => {
                 self.catalog.config.super_perf_mode = !self.catalog.config.super_perf_mode;
                 if self.catalog.config.super_perf_mode {
@@ -8580,6 +8556,7 @@ fn wrap_text_lines(ui: &Ui, face: Face, size: f32, text: &str, max_w: f32) -> Ve
 }
 
 /// Picture types accepted as the Custom background.
+#[allow(dead_code)]
 fn is_background_file(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -8591,6 +8568,7 @@ fn is_background_file(path: &std::path::Path) -> bool {
 }
 
 /// Whether a background picture has already been imported.
+#[allow(dead_code)]
 fn custom_background_file_exists(home: &std::path::Path) -> bool {
     std::fs::read_dir(home.join("backgrounds"))
         .map(|entries| entries.flatten().any(|entry| is_background_file(&entry.path())))
@@ -8599,7 +8577,39 @@ fn custom_background_file_exists(home: &std::path::Path) -> bool {
 
 /// While the Custom background is selected, watches `<home>/backgrounds` (every ~1.5 s) for
 /// the newest picture and decodes it on a worker thread. Videos are ignored.
-fn custom_background_poll(home: &std::path::Path, blur: u8) {
+fn custom_background_poll(_home: &std::path::Path, _blur: u8) {
+    if !horizon_client::ui_theme::custom_background_loaded() {
+        horizon_client::ui_theme::set_custom_background(Some(embedded_background()));
+    }
+}
+
+/// The LumiNyx animated background: 100 frames (10 fps) of a 96x54 colour grid, built into
+/// the app from the project's background video.
+fn embedded_background() -> horizon_client::ui_theme::CustomBackground {
+    const COLS: usize = 96;
+    const ROWS: usize = 54;
+    static RAW: &[u8] = include_bytes!("../../assets/luminyx_bg_96x54.rgb");
+    let size = COLS * ROWS * 3;
+    let frames: Vec<Vec<u32>> = RAW
+        .chunks_exact(size)
+        .map(|frame| {
+            frame
+                .chunks_exact(3)
+                .map(|p| (u32::from(p[0]) << 16) | (u32::from(p[1]) << 8) | u32::from(p[2]))
+                .collect()
+        })
+        .collect();
+    let delays_ms = vec![100; frames.len()];
+    horizon_client::ui_theme::CustomBackground {
+        cols: COLS as u32,
+        rows: ROWS as u32,
+        frames,
+        delays_ms,
+    }
+}
+
+#[allow(dead_code)]
+fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant, SystemTime};
     static LAST_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
@@ -8676,6 +8686,7 @@ fn custom_background_poll(home: &std::path::Path, blur: u8) {
 
 /// Decodes a still picture into one 128x72 colour grid (centre-cropped to 16:9), optionally
 /// blurred.
+#[allow(dead_code)]
 fn decode_custom_picture(
     path: &std::path::Path,
     blur: u8,
@@ -8739,6 +8750,7 @@ fn luminyx_logo(ui: &mut Ui, x: f32, y: f32, size: f32) -> bool {
 
 /// Decodes a GIF into at most 150 frames of an 80x45 colour grid (centre-cropped to 16:9,
 /// colours reduced to 12 bits so neighbouring cells merge into long runs).
+#[allow(dead_code)]
 fn decode_custom_gif(
     path: &std::path::Path,
 ) -> std::result::Result<horizon_client::ui_theme::CustomBackground, String> {

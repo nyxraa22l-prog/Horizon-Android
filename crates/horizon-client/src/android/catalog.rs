@@ -89,6 +89,8 @@ pub struct Config {
     pub fast_chunk_upload: bool,
     #[serde(default)]
     pub disable_launcher_animations: bool,
+    #[serde(default = "default_true")]
+    pub language_id: bool,
     #[serde(default)]
     pub disable_game_animations: bool,
     #[serde(default)]
@@ -140,6 +142,7 @@ impl Default for Config {
             zero_latency_touch: true,
             fast_chunk_upload: true,
             disable_launcher_animations: false,
+            language_id: true,
             disable_game_animations: false,
             last_name_changed: String::new(),
             custom_profile_name: String::new(),
@@ -247,14 +250,13 @@ impl Config {
         {
             use horizon_client::ui_theme::{BackgroundMode, ThemePreset};
             if config.theme.preset != ThemePreset::LumiNyx {
-                let mode = config.theme.background_mode;
                 config.theme.apply_preset(ThemePreset::LumiNyx);
-                if mode == BackgroundMode::Custom {
-                    config.theme.background_mode = mode;
-                }
             }
+            // The LumiNyx video background is fixed: it cannot be swapped or switched off.
+            config.theme.background_mode = BackgroundMode::Custom;
         }
         config.theme.sanitize();
+        horizon_client::ui_theme::i18n::set_indonesian(config.language_id);
         horizon_client::ui_theme::set_active_theme(config.theme.resolve());
         horizon_client::ui_theme::motion::set_reduced_motion(
             config.disable_launcher_animations

@@ -537,14 +537,23 @@ impl Wardrobe {
             self.walk_t = p;
             let phase = p * 2.4 * 1.8 * std::f32::consts::TAU;
             let settle = ease((1.0 - p) * 5.0).min(ease(p * 8.0));
-            let s = phase.sin() * settle;
-            pose.arm_r = 32.0 * s;
-            pose.arm_l = -32.0 * s;
-            pose.leg_r = -30.0 * s;
-            pose.leg_l = 30.0 * s;
-            pose.bob = 0.6 * s.abs();
-            pose.body_yaw = 5.0 * s;
-            pose.head_yaw = -4.0 * s;
+            let (sn, cs) = phase.sin_cos();
+            let s = sn * settle;
+            // Opposite arm and leg swing together; knees bend while a leg swings forward.
+            pose.leg_r = 32.0 * s;
+            pose.leg_l = -32.0 * s;
+            pose.arm_r = -34.0 * s;
+            pose.arm_l = 34.0 * s;
+            pose.knee_r = 42.0 * cs.max(0.0) * settle;
+            pose.knee_l = 42.0 * (-cs).max(0.0) * settle;
+            pose.elbow_r = 14.0 * settle + 20.0 * (-cs).max(0.0) * settle;
+            pose.elbow_l = 14.0 * settle + 20.0 * cs.max(0.0) * settle;
+            pose.lift_r = 4.0 * settle;
+            pose.lift_l = 4.0 * settle;
+            pose.bob = -0.7 * sn.abs() * settle;
+            pose.body_yaw = 6.0 * s;
+            pose.head_yaw = -5.0 * s;
+            pose.head_pitch = 2.0 * cs * settle;
             yaw = Some(-85.0 + 60.0 * ease(p));
         } else {
             let breath = (t * 1.7).sin();
@@ -554,6 +563,8 @@ impl Wardrobe {
             pose.lift_l = 3.0 + 1.5 * breath;
             pose.arm_r = 2.5 * sway;
             pose.arm_l = -2.5 * sway;
+            pose.elbow_r = 7.0 + 2.0 * breath;
+            pose.elbow_l = 7.0 + 2.0 * breath;
             pose.body_yaw = 3.0 * (t * 0.5).sin();
             pose.head_yaw = 12.0 * (t * 0.7).sin() - pose.body_yaw * 0.5;
             pose.head_pitch = 3.0 * (t * 0.9).sin();
@@ -600,6 +611,10 @@ impl Wardrobe {
             pose.lift_l - old.lift_l,
             pose.leg_r - old.leg_r,
             pose.leg_l - old.leg_l,
+            pose.elbow_r - old.elbow_r,
+            pose.elbow_l - old.elbow_l,
+            pose.knee_r - old.knee_r,
+            pose.knee_l - old.knee_l,
         ]
         .iter()
         .fold(0.0_f32, |m, v| m.max(v.abs()));
