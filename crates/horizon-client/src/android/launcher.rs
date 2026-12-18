@@ -278,6 +278,7 @@ impl Launcher {
     /// Releases launcher-only decoded image caches, catalog listings, and transient
     /// UI allocations before handing the native window to the game engine.
     fn release_launcher_memory(&mut self) {
+        crate::lumi_video::stop();
         horizon_client::ui_theme::release_launcher_caches();
         self.catalog.icons.clear();
         self.catalog.icons.shrink_to_fit();

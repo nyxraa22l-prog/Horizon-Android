@@ -485,6 +485,33 @@ pub(super) enum Action {
     CheckForUpdates,
 }
 
+/// A frosted-glass plate: a faint white fill, a bright hairline border and a highlight along
+/// the top edge. With a `tint` the plate is that colour, still slightly see-through.
+fn glass(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Option<u32>) {
+    let white = color::hex(0xFFFFFF, 255);
+    match tint {
+        Some(c) => {
+            ui.rounded(x, y, w, h, radius, color::with_alpha(c, 0.84));
+            ui.stroke_rounded(x, y, w, h, radius, 1.0, color::with_alpha(white, 0.5));
+        }
+        None => {
+            ui.rounded(x, y, w, h, radius, color::with_alpha(white, 0.10));
+            ui.stroke_rounded(x, y, w, h, radius, 1.0, color::with_alpha(white, 0.24));
+        }
+    }
+    if h >= 20.0 && w > radius * 2.0 + 4.0 {
+        let alpha = if tint.is_some() { 0.55 } else { 0.32 };
+        ui.rounded(
+            x + radius * 0.7,
+            y + 1.0,
+            w - radius * 1.4,
+            1.0,
+            0.5,
+            color::with_alpha(white, alpha),
+        );
+    }
+}
+
 pub(super) fn button(
     ui: &mut Ui,
     targets: &mut Vec<([f32; 4], Action)>,
@@ -495,31 +522,7 @@ pub(super) fn button(
 ) {
     let [x, y, w, h] = rect;
     let radius = (h * 0.22).clamp(6.0, 10.0);
-    ui.rounded(
-        x,
-        y,
-        w,
-        h,
-        radius,
-        if accent {
-            my3_accent()
-        } else {
-            my3_surface_high()
-        },
-    );
-    if !accent {
-        ui.stroke_rounded(x, y, w, h, radius, 2.0, my3_border());
-    } else {
-        ui.stroke_rounded(
-            x,
-            y,
-            w,
-            h,
-            radius,
-            2.0,
-            color::with_alpha(my3_text(), 0.24),
-        );
-    }
+    glass(ui, x, y, w, h, radius, accent.then(my3_accent));
     let padding = (w * 0.055).clamp(4.0, 9.0);
     let avail_w = (w - 2.0 * padding).max(16.0);
     let mut font = if w < 90.0 {
@@ -851,8 +854,7 @@ fn floating_pill(
     action: Action,
 ) {
     let [x, y, w, h] = rect;
-    ui.rounded(x, y, w, h, h * 0.5, my3_surface());
-    ui.stroke_rounded(x, y, w, h, h * 0.5, 1.0, my3_border());
+    glass(ui, x, y, w, h, h * 0.5, None);
     let fitted = ui.fit_text(Face::Medium, 11.0, label, w - 8.0);
     let text_w = ui.measure(Face::Medium, 11.0, &fitted);
     ui.text(
@@ -875,8 +877,7 @@ fn floating_icon(
     action: Action,
 ) {
     let [x, y, w, h] = rect;
-    ui.rounded(x, y, w, h, h * 0.5, my3_surface());
-    ui.stroke_rounded(x, y, w, h, h * 0.5, 1.0, my3_border());
+    glass(ui, x, y, w, h, h * 0.5, None);
     ui.icon(icon, x + (w - 14.0) * 0.5, y + (h - 14.0) * 0.5, 14.0, my3_text());
     targets.push((rect, action));
 }
@@ -1313,6 +1314,9 @@ impl Launcher {
             return Ok(());
         }
         custom_background_poll(&self.home, self.catalog.config.theme.custom_blur);
+        if let Some(error) = take_background_error() {
+            self.catalog.status = error;
+        }
         horizon_client::ui_theme::set_custom_background_dim(self.catalog.config.theme.custom_dim);
         self.targets.clear();
         SLIDER_TRACK_TARGETS.with(|t| t.borrow_mut().clear());
@@ -1398,18 +1402,21 @@ impl Launcher {
             self.catalog.sections,
         );
         for rect in &nav_rects {
-            ui.rounded(rect[0], rect[1], rect[2], rect[3], 15.0, my3_surface());
-            ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], 15.0, 1.0, my3_border());
+            glass(ui, rect[0], rect[1], rect[2], rect[3], 15.0, None);
         }
         // `nav_pill_y` holds the indicator's position along the bar.
-        ui.rounded(
+        glass(
+            ui,
             self.anim.nav_pill_y,
             nav_y,
             nav_widths[selected_idx],
             nav_h,
             15.0,
-            my3_accent(),
+            Some(my3_accent()),
         );
+        if nav_rects[0][0] >= 58.0 {
+            luminyx_mark(&mut ui, 14.0, nav_y - 3.0, 38.0);
+        }
         for (i, page) in Page::ALL.iter().enumerate() {
             let rect = nav_rects[i];
             let selected = *page == self.catalog.page;
@@ -1570,17 +1577,71 @@ impl Launcher {
                 // Home: title in the middle, skin on the left, Play floating at the bottom.
                 let center_x = w * 0.5;
 
-                let title = "LumiNyx Launcher";
-                let title_size = if compact { 22.0 } else { 27.0 };
-                let title_w = ui.measure(Face::SemiBold, title_size, title);
-                let title_y = (full_h * 0.40 + slide_y).max(84.0);
-                ui.text(
-                    Face::SemiBold,
-                    title_size,
-                    center_x - title_w * 0.5,
-                    title_y,
-                    my3_text(),
-                    title,
+                // "LumiNyx" in a blue-to-violet gradient with a soft glow, "LAUNCHER" spaced below.
+                let word_size = if compact { 38.0 } else { 52.0 };
+                let word_y = (full_h * 0.40 + slide_y - 16.0).max(74.0);
+                let glyphs: Vec<(String, f32)> = "LumiNyx"
+                    .chars()
+                    .map(|c| {
+                        let text = c.to_string();
+                        let width = ui.measure(Face::SemiBold, word_size, &text);
+                        (text, width)
+                    })
+                    .collect();
+                let word_w: f32 = glyphs.iter().map(|g| g.1).sum();
+                let word_x = center_x - word_w * 0.5;
+                let glow = color::with_alpha(color::hex(0xB48CFF, 255), 0.16);
+                for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                    let mut gx = word_x + dx;
+                    for (text, width) in &glyphs {
+                        ui.text(Face::SemiBold, word_size, gx, word_y + dy, glow, text);
+                        gx += width;
+                    }
+                }
+                let (from, to) = (color::hex(0x9BE7FF, 255), color::hex(0xF0A8FF, 255));
+                let steps = (glyphs.len().max(2) - 1) as f32;
+                let mut gx = word_x;
+                for (i, (text, width)) in glyphs.iter().enumerate() {
+                    let tint = mix_color(from, to, i as f32 / steps);
+                    ui.text(Face::SemiBold, word_size, gx, word_y, tint, text);
+                    gx += width;
+                }
+                let sub_size = if compact { 10.0 } else { 11.5 };
+                let sub_gap = sub_size * 0.62;
+                let sub: Vec<(String, f32)> = "LAUNCHER"
+                    .chars()
+                    .map(|c| {
+                        let text = c.to_string();
+                        let width = ui.measure(Face::Medium, sub_size, &text);
+                        (text, width)
+                    })
+                    .collect();
+                let sub_w: f32 =
+                    sub.iter().map(|g| g.1).sum::<f32>() + sub_gap * (sub.len() as f32 - 1.0);
+                let sub_y = word_y + word_size * 1.28;
+                let mut sx = center_x - sub_w * 0.5;
+                let sub_color = color::hex(0xC3CCFF, 255);
+                for (text, width) in &sub {
+                    ui.text(Face::Medium, sub_size, sx, sub_y, color::with_alpha(sub_color, 0.9), text);
+                    sx += width + sub_gap;
+                }
+                let line_y = sub_y + sub_size * 0.75;
+                let line_w = if compact { 26.0 } else { 40.0 };
+                ui.rounded(
+                    center_x - sub_w * 0.5 - 14.0 - line_w,
+                    line_y,
+                    line_w,
+                    1.0,
+                    0.5,
+                    color::with_alpha(sub_color, 0.55),
+                );
+                ui.rounded(
+                    center_x + sub_w * 0.5 + 14.0,
+                    line_y,
+                    line_w,
+                    1.0,
+                    0.5,
+                    color::with_alpha(sub_color, 0.55),
                 );
 
                 if w >= 620.0 {
@@ -2292,7 +2353,7 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     [bx + 10.0, cy + 32.0, cw - 20.0, 26.0],
-                    "Unggah foto atau GIF",
+                    "Unggah foto, GIF, atau video",
                     Action::BgUpload,
                     true,
                 );
@@ -7479,7 +7540,7 @@ impl Launcher {
                 match crate::documents::begin_into_dir(self.home.join("backgrounds")) {
                     Ok(()) => {
                         self.catalog.status =
-                            "Pilih foto (PNG/JPG) atau GIF untuk background.".into();
+                            "Pilih foto, GIF, atau video MP4 (maks 15 detik).".into();
                     }
                     Err(error) => self.catalog.status = error,
                 }
@@ -7491,6 +7552,7 @@ impl Launcher {
                         let _ = std::fs::remove_file(entry.path());
                     }
                 }
+                stop_video_background();
                 horizon_client::ui_theme::set_custom_background(None);
                 self.catalog.status = "Background bawaan LumiNyx dipakai.".into();
             }
@@ -7953,7 +8015,7 @@ impl Launcher {
                     match crate::documents::begin_into_dir(self.home.join("backgrounds")) {
                         Ok(()) => {
                             self.catalog.status =
-                                "Pilih foto (PNG/JPG) atau GIF untuk background."
+                                "Pilih foto, GIF, atau video MP4 (maks 15 detik)."
                                     .into();
                         }
                         Err(error) => self.catalog.status = error,
@@ -8770,10 +8832,31 @@ fn is_background_file(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| {
-            ["gif", "png", "jpg", "jpeg", "webp"]
+            ["gif", "png", "jpg", "jpeg", "webp", "mp4", "m4v", "3gp", "webm", "mkv"]
                 .iter()
                 .any(|ext| e.eq_ignore_ascii_case(ext))
         })
+}
+
+fn is_video_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            ["mp4", "m4v", "3gp", "webm", "mkv"]
+                .iter()
+                .any(|ext| e.eq_ignore_ascii_case(ext))
+        })
+}
+
+/// The last background problem, shown once in the launcher's notice card.
+static BG_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_background_error(message: String) {
+    *BG_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
+}
+
+fn take_background_error() -> Option<String> {
+    BG_ERROR.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Whether a background picture has already been imported.
@@ -8791,6 +8874,7 @@ fn custom_background_poll(home: &std::path::Path, blur: u8) {
     use std::time::{Duration, Instant};
     static EMBEDDED: AtomicBool = AtomicBool::new(false);
     static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    pump_video();
     let has_file = {
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         match *last {
@@ -8805,11 +8889,123 @@ fn custom_background_poll(home: &std::path::Path, blur: u8) {
     if has_file {
         EMBEDDED.store(false, Ordering::Relaxed);
         custom_background_poll_files(home, blur);
+    } else if default_video() {
+        // The built-in video is starting or playing; the colour grid stands in until the
+        // first frame arrives.
+        if !horizon_client::ui_theme::custom_background_loaded() {
+            horizon_client::ui_theme::set_custom_background(Some(embedded_background()));
+        }
     } else if !EMBEDDED.load(Ordering::Relaxed)
         || !horizon_client::ui_theme::custom_background_loaded()
     {
         horizon_client::ui_theme::set_custom_background(Some(embedded_background()));
         EMBEDDED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The video file now playing as the background (the built-in one or the player's).
+static VIDEO_SOURCE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+static VIDEO_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static VIDEO_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DEFAULT_VIDEO_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+const DEFAULT_VIDEO: &[u8] = include_bytes!("../../assets/luminyx_bg.mp4");
+
+fn default_video_path() -> Option<std::path::PathBuf> {
+    Some(crate::platform::cache_dir()?.join("luminyx_bg.mp4"))
+}
+
+/// Stops the video background and forgets its source.
+fn stop_video_background() {
+    crate::lumi_video::stop();
+    *VIDEO_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+fn begin_video(path: &std::path::Path) -> bool {
+    let Some(cache) = crate::platform::cache_dir() else {
+        return false;
+    };
+    VIDEO_ID.store(horizon_client::ui_theme::next_backdrop_id(), Ordering::Relaxed);
+    VIDEO_SERIAL.store(0, Ordering::Relaxed);
+    let started = crate::lumi_video::start(path, &cache);
+    if started {
+        *VIDEO_SOURCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.to_path_buf());
+    }
+    started
+}
+
+/// Keeps the built-in LumiNyx video playing. Returns false when it cannot (it failed or is
+/// switched off), so the caller falls back to the colour-grid background.
+fn default_video() -> bool {
+    if DEFAULT_VIDEO_FAILED.load(Ordering::Relaxed) {
+        return false;
+    }
+    if crate::lumi_video::running() {
+        return true;
+    }
+    let Some(path) = default_video_path() else {
+        DEFAULT_VIDEO_FAILED.store(true, Ordering::Relaxed);
+        return false;
+    };
+    let same_size = std::fs::metadata(&path).map(|m| m.len()).ok() == Some(DEFAULT_VIDEO.len() as u64);
+    if !same_size && std::fs::write(&path, DEFAULT_VIDEO).is_err() {
+        DEFAULT_VIDEO_FAILED.store(true, Ordering::Relaxed);
+        return false;
+    }
+    if begin_video(&path) {
+        true
+    } else {
+        // A failure message from the video module (for example "switched off") is shown by
+        // the next pump; if there is none, the start itself failed.
+        if crate::lumi_video::failure().is_none() {
+            set_background_error("Video bawaan tidak bisa dimulai, pakai background gambar.".into());
+        }
+        DEFAULT_VIDEO_FAILED.store(true, Ordering::Relaxed);
+        false
+    }
+}
+
+/// Runs every frame: shows a failure once, and puts the newest decoded video frame on the
+/// background as a full-resolution GPU picture.
+fn pump_video() {
+    if let Some(message) = crate::lumi_video::failure() {
+        let source = VIDEO_SOURCE.lock().unwrap_or_else(|e| e.into_inner()).take();
+        crate::lumi_video::stop();
+        match source {
+            Some(path) if Some(&path) != default_video_path().as_ref() => {
+                let _ = std::fs::remove_file(&path);
+                set_background_error(format!("Video gagal diputar: {message}"));
+            }
+            _ => {
+                DEFAULT_VIDEO_FAILED.store(true, Ordering::Relaxed);
+                set_background_error(format!("Video bawaan gagal ({message}), pakai background gambar."));
+            }
+        }
+        horizon_client::ui_theme::set_custom_background(None);
+        return;
+    }
+    if !crate::lumi_video::running() {
+        return;
+    }
+    crate::lumi_video::watched();
+    if let Some(frame) = crate::lumi_video::take_frame() {
+        let serial = VIDEO_SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
+        horizon_client::ui_theme::set_custom_background(Some(
+            horizon_client::ui_theme::CustomBackground {
+                cols: 0,
+                rows: 0,
+                frames: Vec::new(),
+                delays_ms: Vec::new(),
+                image: Some(std::sync::Arc::new(horizon_client::hud::BackdropImage {
+                    id: VIDEO_ID.load(Ordering::Relaxed),
+                    width: frame.width,
+                    height: frame.height,
+                    frames: vec![frame.rgba],
+                    delays_ms: vec![33],
+                    serial,
+                })),
+            },
+        ));
     }
 }
 
@@ -8855,8 +9051,15 @@ fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
         }
         *last = Some(Instant::now());
     }
-    let mut newest: Option<(std::path::PathBuf, SystemTime)> = None;
+    // "Newest" is the file that appeared last, not the one with the latest modified time:
+    // an imported copy can keep its source's older timestamp and would never be picked.
+    static SEEN: Mutex<Option<(u64, std::collections::HashMap<std::path::PathBuf, u64>)>> =
+        Mutex::new(None);
+    let mut newest: Option<(std::path::PathBuf, SystemTime, u64)> = None;
     if let Ok(entries) = std::fs::read_dir(home.join("backgrounds")) {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let first_scan = seen.is_none();
+        let (counter, order) = seen.get_or_insert_with(|| (0, std::collections::HashMap::new()));
         for entry in entries.flatten() {
             let path = entry.path();
             if !is_background_file(&path) {
@@ -8866,15 +9069,58 @@ fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
                 .metadata()
                 .and_then(|m| m.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            if newest.as_ref().is_none_or(|(_, t)| modified > *t) {
-                newest = Some((path, modified));
+            let rank = match order.get(&path) {
+                Some(rank) => *rank,
+                None => {
+                    // Files already there at start share rank 0; later arrivals count up.
+                    let rank = if first_scan {
+                        0
+                    } else {
+                        *counter += 1;
+                        *counter
+                    };
+                    order.insert(path.clone(), rank);
+                    rank
+                }
+            };
+            if newest
+                .as_ref()
+                .is_none_or(|(_, t, r)| (rank, modified) > (*r, *t))
+            {
+                newest = Some((path, modified, rank));
             }
         }
+        order.retain(|path, _| path.exists());
     }
+    let newest = newest.map(|(path, modified, _)| (path, modified));
     let Some((path, modified)) = newest else {
         return;
     };
     let key = (path, modified, blur);
+    if is_video_file(&key.0) {
+        let same = LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&key);
+        if !(same && crate::lumi_video::running()) && !crate::lumi_video::disabled() {
+            let size = std::fs::metadata(&key.0).map(|m| m.len()).unwrap_or(0);
+            if size > 40 * 1024 * 1024 {
+                let _ = std::fs::remove_file(&key.0);
+                set_background_error("Video lebih dari 40 MB, pakai yang lebih kecil.".into());
+            } else if begin_video(&key.0) {
+                if !horizon_client::ui_theme::custom_background_loaded() {
+                    horizon_client::ui_theme::set_custom_background(Some(embedded_background()));
+                }
+            } else {
+                let _ = std::fs::remove_file(&key.0);
+                if crate::lumi_video::failure().is_none() {
+                    set_background_error("Video tidak bisa dimulai.".into());
+                }
+            }
+        }
+        *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
+        return;
+    }
+    if crate::lumi_video::running() {
+        stop_video_background();
+    }
     if LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&key)
         && horizon_client::ui_theme::custom_background_loaded()
     {
@@ -8907,7 +9153,12 @@ fn custom_background_poll_files(home: &std::path::Path, blur: u8) {
                     }
                 }
             }
-            Err(error) => log::warn!("Custom background: {error}"),
+            Err(error) => {
+                log::warn!("Custom background: {error}");
+                // Drop the unreadable file so the previous background comes back, and say why.
+                let _ = std::fs::remove_file(path);
+                set_background_error(format!("Background gagal dimuat: {error}"));
+            }
         }
         *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some(key);
         LOADING.store(false, Ordering::Relaxed);
@@ -8956,8 +9207,32 @@ fn decode_custom_picture(
             height,
             frames: vec![rgba.into_raw()],
             delays_ms: vec![1000],
+            serial: 0,
         })),
     })
+}
+
+/// A colour between `a` and `b` (`t` 0..1), channel by channel including alpha.
+fn mix_color(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |shift: u32| {
+        let from = ((a >> shift) & 0xFF) as f32;
+        let to = ((b >> shift) & 0xFF) as f32;
+        (from + (to - from) * t.clamp(0.0, 1.0)).round() as u32
+    };
+    (channel(24) << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// The LN mark (transparent background) for the top-left corner; `false` if it could not be
+/// drawn. `width` dp wide, the height follows the picture.
+fn luminyx_mark(ui: &mut Ui, x: f32, y: f32, width: f32) -> bool {
+    static MARK: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let rgba = MARK.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../../assets/luminyx_mark.png"))
+            .ok()
+            .map(|picture| picture.to_rgba8().into_raw())
+    });
+    rgba.as_ref()
+        .is_some_and(|rgba| ui.image("luminyx-mark", 96, 86, rgba, x, y, width, width * 86.0 / 96.0))
 }
 
 /// Draws the LumiNyx icon; `false` when it could not be drawn.
@@ -9036,6 +9311,7 @@ fn decode_custom_gif(
             height,
             frames,
             delays_ms,
+            serial: 0,
         })),
     })
 }

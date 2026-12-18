@@ -314,6 +314,9 @@ pub struct BackdropImage {
     /// Tightly packed RGBA8 frames (`width * height * 4` bytes each).
     pub frames: Vec<Vec<u8>>,
     pub delays_ms: Vec<u32>,
+    /// 0 for a still picture or GIF. A video bumps it with every new frame it puts in
+    /// `frames[0]`, so the renderer uploads the new pixels into the same texture.
+    pub serial: u64,
 }
 /// One frame's request to draw a [`BackdropImage`] over the 6 vertices in `range`
 /// (a plain fill that shows when the renderer cannot draw the picture).
@@ -329,6 +332,8 @@ pub struct BackdropDraw {
 }
 struct BackdropGpu {
     id: u64,
+    size: [u32; 2],
+    serial: u64,
     frame: Option<usize>,
     texture: wgpu::Texture,
     group: wgpu::BindGroup,
@@ -2388,7 +2393,11 @@ impl HudRenderer {
         {
             return;
         }
-        if self.backdrop.as_ref().is_none_or(|gpu| gpu.id != image.id) {
+        if self
+            .backdrop
+            .as_ref()
+            .is_none_or(|gpu| gpu.id != image.id || gpu.size != [width, height])
+        {
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("HUD backdrop"),
                 size: wgpu::Extent3d {
@@ -2432,6 +2441,8 @@ impl HudRenderer {
             });
             self.backdrop = Some(BackdropGpu {
                 id: image.id,
+                size: [width, height],
+                serial: image.serial,
                 frame: None,
                 texture,
                 group,
@@ -2441,7 +2452,7 @@ impl HudRenderer {
             return;
         };
         let frame = draw.frame.min(image.frames.len() - 1);
-        if gpu.frame != Some(frame) {
+        if gpu.frame != Some(frame) || gpu.serial != image.serial {
             let pixels = &image.frames[frame];
             if pixels.len() != (width * height * 4) as usize {
                 return;
@@ -2459,6 +2470,7 @@ impl HudRenderer {
                 pixels,
             );
             gpu.frame = Some(frame);
+            gpu.serial = image.serial;
         }
         let [x0, y0, x1, y1] = draw.rect;
         let [u0, v0, u1, v1] = draw.uv;

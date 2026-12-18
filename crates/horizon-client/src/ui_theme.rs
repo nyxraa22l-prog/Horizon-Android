@@ -981,7 +981,7 @@ impl Cache {
         }
         // Fit project icons (<= 48x48) and wide gallery screenshots (<= 96x54) into the dedicated
         // bottom image band (`y: 320..512`) so they never overflow the atlas shelf.
-        let (max_w, max_h) = if key == "luminyx-logo" {
+        let (max_w, max_h) = if key == "luminyx-logo" || key == "luminyx-mark" {
             (96u32, 96u32)
         } else if w > h * 4 / 3 {
             (96u32, 54u32)
@@ -1007,7 +1007,12 @@ impl Cache {
             (w, h, rgba.to_vec())
         };
         // Apply a soft rounded-corner mask to project icons so they sit cleanly in cards.
-        let r = (tw.min(th) as f32 * 0.22).max(2.0);
+        // The LN mark is already shaped; only squarish icons get rounded corners.
+        let r = if key == "luminyx-mark" {
+            0.0
+        } else {
+            (tw.min(th) as f32 * 0.22).max(2.0)
+        };
         let (wf, hf) = (tw as f32, th as f32);
         for y in 0..th {
             for x in 0..tw {
@@ -4507,7 +4512,7 @@ pub fn custom_background_animated() -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .is_some_and(|b| match &b.image {
-            Some(image) => image.frames.len() > 1,
+            Some(image) => image.frames.len() > 1 || image.serial != 0,
             None => b.frames.len() > 1,
         })
 }
@@ -5192,8 +5197,8 @@ pub mod i18n {
             "This name is local; it is not an online identity." => Some("Nama ini hanya lokal, bukan identitas online."),
             "Skin installed" => Some("Skin dipasang"),
             "Skin imported" => Some("Skin diimpor"),
-            "Pilih foto (PNG/JPG) atau GIF untuk background." => Some("Pilih foto (PNG/JPG) atau GIF untuk background."),
-            "Unggah foto atau GIF" => Some("Unggah foto atau GIF"),
+            "Pilih foto, GIF, atau video MP4 (maks 15 detik)." => Some("Pilih foto, GIF, atau video MP4 (maks 15 detik)."),
+            "Unggah foto, GIF, atau video" => Some("Unggah foto, GIF, atau video"),
             "Pakai bawaan LumiNyx" => Some("Pakai bawaan LumiNyx"),
             "Ganti background" => Some("Ganti background"),
             _ => None,

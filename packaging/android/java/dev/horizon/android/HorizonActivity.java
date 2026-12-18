@@ -794,4 +794,13 @@ public final class HorizonActivity extends android.app.NativeActivity {
             }
         }, "ApkInstaller").start();
     }
+
+    /** Background video for the launcher (see LumiVideo); called from native code. */
+    public void lumiVideoStart(String path) {
+        LumiVideo.start(path);
+    }
+
+    public void lumiVideoStop() {
+        LumiVideo.stop();
+    }
 }
