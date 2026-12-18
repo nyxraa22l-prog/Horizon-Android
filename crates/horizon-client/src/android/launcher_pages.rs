@@ -1402,11 +1402,11 @@ impl Launcher {
             self.catalog.sections,
         );
         for rect in &nav_rects {
-            glass(ui, rect[0], rect[1], rect[2], rect[3], 15.0, None);
+            glass(&mut ui, rect[0], rect[1], rect[2], rect[3], 15.0, None);
         }
         // `nav_pill_y` holds the indicator's position along the bar.
         glass(
-            ui,
+            &mut ui,
             self.anim.nav_pill_y,
             nav_y,
             nav_widths[selected_idx],
