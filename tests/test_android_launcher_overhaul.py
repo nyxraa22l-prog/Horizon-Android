@@ -1193,8 +1193,8 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("let t = motion::ambient_time();", ui_theme)
         lp_rs = _read_repo_file("crates/horizon-client/src/android/launcher_pages.rs")
         self.assertIn("let radius = (h * 0.22).clamp(6.0, 10.0);", lp_rs)
-        self.assertIn('"Manifest" | "Resolve" => Icon::FileText,', lp_rs)
-        self.assertIn('"Client JAR" | "Download" => Icon::Packs,', lp_rs)
+        self.assertIn("fn draw_my3_progress_view(", lp_rs)
+        self.assertIn("let dots = 72;", lp_rs)
 
         # 5. GoyControl 4th event slot & sequential execution, independent button holding, and chat mentions
         custom_rs = _read_repo_file("crates/horizon-client-render/src/touch/custom.rs")

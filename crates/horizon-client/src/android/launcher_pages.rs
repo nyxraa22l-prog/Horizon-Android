@@ -938,252 +938,137 @@ fn draw_my3_progress_view(
     pause_action: Action,
     cancel_action: Action,
 ) {
+    use horizon_client::ui_theme::i18n;
     let clamped = fraction.clamp(0.0, 1.0);
     let pulse = (shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5;
 
-    // Material 3 Expressive Elevated Surface Container
     let card_y = (h * 0.14).clamp(58.0, 88.0);
     let card_h = (h - card_y - 20.0).clamp(218.0, 326.0);
-    ui.rounded(content_x, card_y, content_w, card_h, 10.0, my3_surface());
-    ui.stroke_rounded(content_x, card_y, content_w, card_h, 10.0, 2.0, my3_border());
+    ui.rounded(content_x, card_y, content_w, card_h, 14.0, my3_surface());
+    ui.stroke_rounded(content_x, card_y, content_w, card_h, 14.0, 2.0, my3_border());
 
     let inner_x = content_x + 18.0;
     let inner_w = (content_w - 36.0).max(120.0);
-    let head_y = card_y + 16.0;
+    let cx = content_x + content_w * 0.5;
 
-    // 1. Animated Header Icon Badge + Title & Live Percentage Pill
-    let badge_sz = 44.0;
-    if !paused {
-        let halo_pad = 2.0 + pulse * 2.5;
-        ui.rounded(
-            inner_x - halo_pad,
-            head_y - halo_pad,
-            badge_sz + halo_pad * 2.0,
-            badge_sz + halo_pad * 2.0,
-            10.0,
-            color::with_alpha(my3_accent(), 0.12 + 0.10 * pulse),
-        );
-    }
-    ui.rounded(inner_x, head_y, badge_sz, badge_sz, 8.0, my3_accent_soft());
-    ui.stroke_rounded(inner_x, head_y, badge_sz, badge_sz, 8.0, 2.0, my3_accent());
-    let header_icon = if paused {
-        Icon::Pause
-    } else if clamped >= 0.99 {
-        Icon::Check
-    } else {
-        Icon::Packs
-    };
-    ui.icon(
-        header_icon,
-        inner_x + 11.0,
-        head_y + 11.0,
-        22.0,
-        my3_accent(),
-    );
+    // Top, centered: title and one quiet info line.
+    let top_y = card_y + 14.0;
+    let title_fit = ui.fit_text(Face::SemiBold, 17.0, title, inner_w * 0.8);
+    let title_w = ui.measure(Face::SemiBold, 17.0, &title_fit);
+    ui.text(Face::SemiBold, 17.0, cx - title_w * 0.5, top_y, my3_text(), &title_fit);
+    let info_fit = ui.fit_text(Face::Regular, 11.5, subtitle_left, inner_w * 0.8);
+    let info_w = ui.measure(Face::Regular, 11.5, &info_fit);
+    ui.text(Face::Regular, 11.5, cx - info_w * 0.5, top_y + 24.0, my3_muted(), &info_fit);
 
-    let pct_str = format!("{:.0}%", clamped * 100.0);
-    let pct_pill_w = (ui.measure(Face::SemiBold, 13.0, &pct_str) + 20.0).max(54.0);
-    let pct_pill_x = inner_x + inner_w - pct_pill_w;
-    ui.rounded(pct_pill_x, head_y, pct_pill_w, 26.0, 7.0, my3_accent());
-    ui.centered_fit(
-        Face::SemiBold,
-        12.5,
-        [pct_pill_x + 4.0, head_y, pct_pill_w - 8.0, 26.0],
-        my3_on_accent(),
-        &pct_str,
-    );
-
-    let right_w = ui.measure(Face::Medium, 12.0, subtitle_right);
-    ui.text(
-        Face::Medium,
-        12.0,
-        inner_x + inner_w - right_w,
-        head_y + 30.0,
-        my3_muted(),
-        subtitle_right,
-    );
-
-    let title_x = inner_x + badge_sz + 14.0;
-    let title_max = (pct_pill_x - title_x - 12.0).max(80.0);
-    let title_fitted = ui.fit_text(Face::SemiBold, 19.0, title, title_max);
-    ui.text(
-        Face::SemiBold,
-        19.0,
-        title_x,
-        head_y - 1.0,
-        my3_text(),
-        &title_fitted,
-    );
-
-    let step_badge = format!(
-        "Step {} of {}",
-        (step_index + 1).min(steps.len().max(1)),
-        steps.len().max(1)
-    );
-    let step_badge_w = (ui.measure(Face::SemiBold, 11.2, &step_badge) + 16.0).max(74.0);
-    ui.rounded(
-        title_x,
-        head_y + 25.0,
-        step_badge_w,
-        22.0,
-        6.0,
-        my3_surface_high(),
-    );
-    ui.stroke_rounded(
-        title_x,
-        head_y + 25.0,
-        step_badge_w,
-        22.0,
-        6.0,
-        2.0,
-        my3_accent(),
-    );
-    ui.centered_fit(
-        Face::SemiBold,
-        11.2,
-        [title_x + 4.0, head_y + 25.0, step_badge_w - 8.0, 22.0],
-        my3_accent(),
-        &step_badge,
-    );
-
-    let left_x = title_x + step_badge_w + 10.0;
-    let left_max = (inner_x + inner_w - right_w - left_x - 12.0).max(50.0);
-    let left_fitted = ui.fit_text(Face::Regular, 12.0, subtitle_left, left_max);
-    ui.text(
-        Face::Regular,
-        12.0,
-        left_x,
-        head_y + 27.0,
-        my3_muted(),
-        &left_fitted,
-    );
-
-    // 2. Material 2026 (M3 Expressive) Wavy Linear Progress Indicator & Morphing Spinner
-    let bar_y = head_y + 56.0;
-    let bar_h = 14.0;
-    ui.m3_wavy_progress(inner_x, bar_y, inner_w, bar_h, clamped, shimmer_phase, paused);
-    if !paused {
-        ui.m3_wavy_circular_spinner(pct_pill_x - 16.0, head_y + 13.0, 8.5, shimmer_phase);
-    }
-
-    // 3. Telemetry Sub-Card (Active Stage + Transfer Speed & ETA)
-    let telem_y = bar_y + 22.0;
-    let telem_h = 34.0;
-    ui.rounded(inner_x, telem_y, inner_w, telem_h, 8.0, my3_card_bg());
-    ui.stroke_rounded(inner_x, telem_y, inner_w, telem_h, 8.0, 2.0, my3_card_border());
-    ui.icon(
-        if paused { Icon::Pause } else { Icon::Terminal },
-        inner_x + 10.0,
-        telem_y + 8.0,
-        14.0,
-        my3_accent(),
-    );
-    let metrics_line = format!("{speed_label}  •  {eta_label}");
-    let metrics_w = ui.measure(Face::Medium, 12.0, &metrics_line);
-    let stage_line = if paused {
-        format!("Paused • {stage_text}")
-    } else {
-        stage_text.to_owned()
-    };
-    let stage_max = (inner_w - metrics_w - 44.0).max(70.0);
-    let stage_fitted = ui.fit_text(Face::Regular, 12.0, &stage_line, stage_max);
-    ui.text(
-        Face::Regular,
-        12.0,
-        inner_x + 30.0,
-        telem_y + 6.0,
-        my3_text(),
-        &stage_fitted,
-    );
-    ui.text(
-        Face::Medium,
-        12.0,
-        inner_x + inner_w - metrics_w - 10.0,
-        telem_y + 6.0,
-        my3_accent(),
-        &metrics_line,
-    );
-
-    // 4. Multi-Step Pipeline Cards with Dedicated Vector Icons
-    let step_y = telem_y + 40.0;
-    if !steps.is_empty() {
-        let gap = 8.0;
-        let n = steps.len() as f32;
-        let pill_w = ((inner_w - gap * (n - 1.0)) / n).max(40.0);
-        let pill_h = 32.0;
-        for (idx, name) in steps.iter().enumerate() {
-            let px = inner_x + idx as f32 * (pill_w + gap);
-            let done = idx < step_index;
-            let active = idx == step_index;
-            let bg = if active {
-                my3_accent_soft()
-            } else if done {
-                my3_surface_high()
-            } else {
-                my3_card_bg()
-            };
-            let border_col = if active || done {
-                my3_accent()
-            } else {
-                my3_card_border()
-            };
-            ui.rounded(px, step_y, pill_w, pill_h, 8.0, bg);
-            ui.stroke_rounded(px, step_y, pill_w, pill_h, 8.0, 2.0, border_col);
-
-            let step_icon = if done {
-                Icon::Check
-            } else {
-                match *name {
-                    "Manifest" | "Resolve" => Icon::FileText,
-                    "Metadata" => Icon::Terminal,
-                    "Client JAR" | "Download" => Icon::Packs,
-                    "Verify" => Icon::Search,
-                    "Extract" => Icon::Folder,
-                    _ => Icon::Play,
-                }
-            };
-            let fg = if active || done {
-                my3_text()
-            } else {
-                my3_muted()
-            };
-            let ic_col = if active || done {
-                my3_accent()
-            } else {
-                my3_muted()
-            };
-            ui.icon(step_icon, px + 7.0, step_y + 9.0, 14.0, ic_col);
-            let fitted = ui.fit_text(Face::Medium, 11.0, name, (pill_w - 26.0).max(16.0));
-            ui.text(Face::Medium, 11.0, px + 24.0, step_y + 8.0, fg, &fitted);
-
-            if active && !paused {
-                let sub_w = ((pill_w - 12.0) * (0.25 + 0.75 * pulse)).max(8.0);
-                ui.rounded(
-                    px + 6.0,
-                    step_y + pill_h - 3.5,
-                    sub_w,
-                    2.0,
-                    1.0,
-                    my3_accent(),
-                );
-            }
-        }
-    }
-
-    // 5. Bottom-Right Obsidian Action Buttons (>=44dp Pause/Resume & Cancel)
-    let btn_y = (card_y + card_h - 54.0).max(step_y + 40.0);
+    // Bottom row: Pause on the left, Cancel on the right, stage and step dots between them.
     let btn_h = 44.0;
     let cancel_w = 106.0;
     let pause_w = 114.0;
+    let btn_y = card_y + card_h - 14.0 - btn_h;
     let cancel_x = inner_x + inner_w - cancel_w;
-    let pause_x = cancel_x - pause_w - 10.0;
+    let pause_x = inner_x;
+
+    // Middle: ring around the LN mark, percent on the left, speed and time on the right.
+    let ring_top = top_y + 46.0;
+    let ring_area = (btn_y - 6.0 - ring_top).max(60.0);
+    let ring_d = ring_area.clamp(84.0, 140.0);
+    let cy = ring_top + ring_area * 0.5;
+    let thick = 6.0;
+    let radius = ring_d * 0.5 - thick * 0.5;
+    let dots = 72;
+    let track = color::with_alpha(my3_muted(), 0.22);
+    let lit = my3_accent();
+    for i in 0..dots {
+        let t = i as f32 / dots as f32;
+        let angle = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::TAU;
+        let px = cx + radius * angle.cos() - thick * 0.5;
+        let py = cy + radius * angle.sin() - thick * 0.5;
+        let on = (t + 0.5 / dots as f32) <= clamped;
+        ui.rounded(px, py, thick, thick, thick * 0.5, if on { lit } else { track });
+    }
+    if !paused && clamped > 0.0 && clamped < 1.0 {
+        let angle = -std::f32::consts::FRAC_PI_2 + clamped * std::f32::consts::TAU;
+        let head = thick + 2.0 + pulse * 3.0;
+        ui.rounded(
+            cx + radius * angle.cos() - head * 0.5,
+            cy + radius * angle.sin() - head * 0.5,
+            head,
+            head,
+            head * 0.5,
+            color::with_alpha(lit, 0.55),
+        );
+    }
+    let mark_w = (ring_d * 0.56).clamp(40.0, 76.0);
+    if !luminyx_mark(ui, cx - mark_w * 0.5, cy - mark_w * 0.448, mark_w) {
+        ui.icon(
+            if paused { Icon::Pause } else { Icon::Packs },
+            cx - 14.0,
+            cy - 14.0,
+            28.0,
+            my3_accent(),
+        );
+    }
+
+    let pct_str = format!("{:.0}%", clamped * 100.0);
+    let pct_w = ui.measure(Face::SemiBold, 32.0, &pct_str);
+    let side_gap = 26.0;
+    let left_edge = cx - ring_d * 0.5 - side_gap;
+    ui.text(Face::SemiBold, 32.0, left_edge - pct_w, cy - 26.0, my3_text(), &pct_str);
+    let amount = ui.fit_text(Face::Regular, 11.5, subtitle_right, (left_edge - inner_x).max(60.0));
+    let amount_w = ui.measure(Face::Regular, 11.5, &amount);
+    ui.text(Face::Regular, 11.5, left_edge - amount_w, cy + 14.0, my3_muted(), &amount);
+
+    let right_edge = cx + ring_d * 0.5 + side_gap;
+    let right_max = (inner_x + inner_w - right_edge).max(60.0);
+    let speed_fit = ui.fit_text(Face::SemiBold, 18.0, speed_label, right_max);
+    ui.text(Face::SemiBold, 18.0, right_edge, cy - 16.0, my3_accent(), &speed_fit);
+    let eta_fit = ui.fit_text(Face::Regular, 12.0, eta_label, right_max);
+    ui.text(Face::Regular, 12.0, right_edge, cy + 10.0, my3_muted(), &eta_fit);
+
+    // Bottom center: stage text, step label, step dots.
+    let mid_x = pause_x + pause_w + 12.0;
+    let mid_w = (cancel_x - 12.0 - mid_x).max(40.0);
+    let mid_cx = mid_x + mid_w * 0.5;
+    let stage_line = if paused {
+        format!("{} • {stage_text}", if i18n::indonesian() { "Dijeda" } else { "Paused" })
+    } else {
+        stage_text.to_owned()
+    };
+    let stage_fit = ui.fit_text(Face::Regular, 12.0, &stage_line, mid_w);
+    let stage_w = ui.measure(Face::Regular, 12.0, &stage_fit);
+    ui.text(Face::Regular, 12.0, mid_cx - stage_w * 0.5, btn_y + 1.0, my3_text(), &stage_fit);
+    let count = steps.len().max(1);
+    let shown = (step_index + 1).min(count);
+    let step_name = steps
+        .get(step_index.min(count - 1))
+        .map(|name| i18n::tr(name).into_owned())
+        .unwrap_or_default();
+    let step_line = if i18n::indonesian() {
+        format!("Langkah {shown} dari {count} • {step_name}")
+    } else {
+        format!("Step {shown} of {count} • {step_name}")
+    };
+    let step_fit = ui.fit_text(Face::Medium, 10.5, &step_line, mid_w);
+    let step_w = ui.measure(Face::Medium, 10.5, &step_fit);
+    ui.text(Face::Medium, 10.5, mid_cx - step_w * 0.5, btn_y + 18.0, my3_muted(), &step_fit);
+    let spacing = 16.0;
+    let dots_w = spacing * (count as f32 - 1.0);
+    let dot_y = btn_y + 37.0;
+    for idx in 0..count {
+        let dx = mid_cx - dots_w * 0.5 + idx as f32 * spacing;
+        let active = idx == step_index;
+        let done = idx < step_index;
+        let size = if active && !paused { 7.0 + pulse * 2.0 } else { 7.0 };
+        let col = if done || active { my3_accent() } else { track };
+        ui.rounded(dx - size * 0.5, dot_y - size * 0.5, size, size, size * 0.5, col);
+    }
 
     let pause_rect = [pause_x, btn_y, pause_w, btn_h];
-    ui.rounded(pause_rect[0], pause_rect[1], pause_rect[2], pause_rect[3], 8.0, my3_pause_bg());
-    ui.stroke_rounded(pause_rect[0], pause_rect[1], pause_rect[2], pause_rect[3], 8.0, 2.0, my3_accent());
+    ui.rounded(pause_rect[0], pause_rect[1], pause_rect[2], pause_rect[3], 22.0, my3_pause_bg());
+    ui.stroke_rounded(pause_rect[0], pause_rect[1], pause_rect[2], pause_rect[3], 22.0, 2.0, my3_accent());
     ui.icon(
         if paused { Icon::Play } else { Icon::Pause },
-        pause_rect[0] + 14.0,
+        pause_rect[0] + 16.0,
         pause_rect[1] + 14.0,
         16.0,
         my3_accent(),
@@ -1191,7 +1076,7 @@ fn draw_my3_progress_view(
     ui.text(
         Face::SemiBold,
         13.0,
-        pause_rect[0] + 36.0,
+        pause_rect[0] + 40.0,
         pause_rect[1] + 13.0,
         my3_text(),
         if paused { "Resume" } else { "Pause" },
@@ -1199,28 +1084,28 @@ fn draw_my3_progress_view(
     targets.push((pause_rect, pause_action));
 
     let cancel_rect = [cancel_x, btn_y, cancel_w, btn_h];
-    ui.rounded(cancel_rect[0], cancel_rect[1], cancel_rect[2], cancel_rect[3], 8.0, my3_cancel_bg());
+    ui.rounded(cancel_rect[0], cancel_rect[1], cancel_rect[2], cancel_rect[3], 22.0, my3_cancel_bg());
     ui.stroke_rounded(
         cancel_rect[0],
         cancel_rect[1],
         cancel_rect[2],
         cancel_rect[3],
-        8.0,
+        22.0,
         2.0,
         horizon_client::ui_theme::active_theme().danger,
     );
     ui.icon(
         Icon::Close,
-        cancel_rect[0] + 12.0,
-        cancel_rect[1] + 10.0,
+        cancel_rect[0] + 14.0,
+        cancel_rect[1] + 14.0,
         16.0,
         my3_text(),
     );
     ui.text(
         Face::SemiBold,
         12.5,
-        cancel_rect[0] + 34.0,
-        cancel_rect[1] + 9.0,
+        cancel_rect[0] + 38.0,
+        cancel_rect[1] + 13.0,
         my3_text(),
         "Cancel",
     );
@@ -1462,13 +1347,14 @@ impl Launcher {
             let total_mib = f64::from(self.catalog.downloading_size_mib.max(1.0));
             let done_mib = (total_mib * f64::from(frac)).clamp(0.0, total_mib);
             let title = if self.catalog.downloading_title.is_empty() {
-                "Downloading add-on...".to_owned()
+                loc("Downloading add-on...", "Mengunduh add-on...")
             } else {
-                format!("Installing {}", self.catalog.downloading_title)
+                format!("{} {}", loc("Installing", "Memasang"), self.catalog.downloading_title)
             };
             let sub_left = format!(
-                "Minecraft 26.3 • {} • Profile {}",
+                "Minecraft 26.3 • {} • {} {}",
                 source_id.label(),
+                loc("Profile", "Profil"),
                 self.catalog.config.profile + 1
             );
             let sub_right = format!("{done_mib:.1} / {total_mib:.1} MiB ({:.0}%)", frac * 100.0);
@@ -1535,7 +1421,8 @@ impl Launcher {
                 let paused = self.install_paused.load(Ordering::Relaxed);
                 self.install_transfer.observe(done_mib, paused);
                 let sub_left = format!(
-                    "Minecraft 26.3 • Profile {}",
+                    "Minecraft 26.3 • {} {}",
+                    loc("Profile", "Profil"),
                     self.catalog.config.profile + 1
                 );
                 let sub_right = format!(
@@ -1543,7 +1430,13 @@ impl Launcher {
                     overall * 100.0
                 );
                 let stage_text = match progress.stage {
-                    InstallStage::Download => "Downloading Java Edition 26.3 client.jar",
+                    InstallStage::Download => {
+                        if horizon_client::ui_theme::i18n::indonesian() {
+                            "Mengunduh client.jar Java Edition 26.3"
+                        } else {
+                            "Downloading Java Edition 26.3 client.jar"
+                        }
+                    }
                     other => other.label(),
                 };
                 draw_my3_progress_view(
@@ -1579,7 +1472,8 @@ impl Launcher {
 
                 // "LumiNyx" in a blue-to-violet gradient with a soft glow, "LAUNCHER" spaced below.
                 let word_size = if compact { 38.0 } else { 52.0 };
-                let word_y = (full_h * 0.40 + slide_y - 16.0).max(74.0);
+                let breath = (self.anim.shimmer_phase * std::f32::consts::TAU).sin();
+                let word_y = (full_h * 0.40 + slide_y - 16.0).max(74.0) + breath * 1.5;
                 let glyphs: Vec<(String, f32)> = "LumiNyx"
                     .chars()
                     .map(|c| {
@@ -1590,7 +1484,7 @@ impl Launcher {
                     .collect();
                 let word_w: f32 = glyphs.iter().map(|g| g.1).sum();
                 let word_x = center_x - word_w * 0.5;
-                let glow = color::with_alpha(color::hex(0xB48CFF, 255), 0.16);
+                let glow = color::with_alpha(color::hex(0xB48CFF, 255), 0.14 + 0.06 * breath);
                 for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                     let mut gx = word_x + dx;
                     for (text, width) in &glyphs {
@@ -1602,7 +1496,11 @@ impl Launcher {
                 let steps = (glyphs.len().max(2) - 1) as f32;
                 let mut gx = word_x;
                 for (i, (text, width)) in glyphs.iter().enumerate() {
-                    let tint = mix_color(from, to, i as f32 / steps);
+                    let base = mix_color(from, to, i as f32 / steps);
+                    // A soft highlight sweeps across the letters, one pass per cycle.
+                    let sweep = self.anim.shimmer_phase * (glyphs.len() as f32 + 4.0) - 2.0;
+                    let near = (1.0 - (i as f32 - sweep).abs() / 2.0).clamp(0.0, 1.0);
+                    let tint = mix_color(base, color::hex(0xFFFFFF, 255), near * 0.55);
                     ui.text(Face::SemiBold, word_size, gx, word_y, tint, text);
                     gx += width;
                 }
@@ -9220,6 +9118,16 @@ fn mix_color(a: u32, b: u32, t: f32) -> u32 {
         (from + (to - from) * t.clamp(0.0, 1.0)).round() as u32
     };
     (channel(24) << 24) | (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// English or Indonesian text for strings that are built at run time.
+fn loc(en: &str, id: &str) -> String {
+    let text = if horizon_client::ui_theme::i18n::indonesian() {
+        id
+    } else {
+        en
+    };
+    text.to_owned()
 }
 
 /// The LN mark (transparent background) for the top-left corner; `false` if it could not be

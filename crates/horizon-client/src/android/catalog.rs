@@ -554,7 +554,11 @@ impl TransferTracker {
         }
         let s = self.speed_mib_s.max(0.0);
         if s < 0.05 {
-            "Calculating...".into()
+            if horizon_client::ui_theme::i18n::indonesian() {
+                "Menghitung...".into()
+            } else {
+                "Calculating...".into()
+            }
         } else if s < 1.0 {
             format!("{:.0} KiB/s", s * 1024.0)
         } else {
@@ -562,22 +566,25 @@ impl TransferTracker {
         }
     }
     pub fn eta_label(&self, done_mib: f64, total_mib: f64) -> String {
+        let id = horizon_client::ui_theme::i18n::indonesian();
+        let word = if id { "sisa" } else { "ETA" };
         if self.paused {
-            return "Paused".into();
+            let paused: &str = if id { "Dijeda" } else { "Paused" };
+            return paused.to_owned();
         }
         let rem = (total_mib - done_mib).max(0.0);
         if rem <= 0.05 {
-            return "ETA <1s".into();
+            return format!("{word} <1s");
         }
         let speed = self.speed_mib_s;
         if speed <= 0.05 {
-            return "ETA --".into();
+            return format!("{word} --");
         }
         let secs = (rem / speed).ceil() as u64;
         if secs >= 60 {
-            format!("ETA {}m {:02}s", secs / 60, secs % 60)
+            format!("{word} {}m {:02}s", secs / 60, secs % 60)
         } else {
-            format!("ETA {secs}s")
+            format!("{word} {secs}s")
         }
     }
 }
