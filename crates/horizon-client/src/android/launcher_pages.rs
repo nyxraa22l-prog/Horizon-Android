@@ -1727,7 +1727,7 @@ impl Launcher {
                     let saves = self.catalog.config.game_home(&self.home).join("saves");
                     self.anim.worlds = std::fs::read_dir(saves).map_or(0, |entries| {
                         entries
-                            .filter_map(Result::ok)
+                            .filter_map(|e| e.ok())
                             .filter(|e| e.path().is_dir())
                             .count()
                     });
