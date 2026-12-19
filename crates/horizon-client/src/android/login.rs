@@ -233,6 +233,23 @@ impl Login {
         }
         self.refresh_status();
     }
+    /// Forgets the saved account at `index` and its stored secrets.
+    pub fn remove_saved(&mut self, index: usize) {
+        let mut accounts = Accounts::load();
+        if let Some(a) = self.saved_accounts.get(index).cloned() {
+            self.message = match accounts
+                .remove_when_idle(account::store(), &a.key())
+                .and_then(|_| accounts.save())
+            {
+                Ok(()) => "Account removed.".into(),
+                Err(e) => e,
+            };
+        }
+        self.refresh_status();
+        if self.account_offset >= self.saved_accounts.len() {
+            self.account_offset = 0;
+        }
+    }
     pub fn copy_code(&mut self) {
         if let Some(SignInState::Code(code)) = &self.state {
             self.message = if crate::platform::copy_login_code(&code.user_code) {
@@ -673,12 +690,32 @@ impl Login {
                 self.account_row(
                     ui,
                     targets,
-                    [rx, cy, rw, row_h],
+                    [rx, cy, (rw - 48.0).max(80.0), row_h],
                     &account.name,
                     detail,
                     current,
                     Action::SelectAccount(index),
                 );
+                // Trash button to forget this saved account.
+                let trash = [rx + rw - 40.0, cy, 40.0, row_h];
+                ui.rounded(trash[0], trash[1], trash[2], trash[3], 8.0, login_surface());
+                ui.stroke_rounded(
+                    trash[0],
+                    trash[1],
+                    trash[2],
+                    trash[3],
+                    8.0,
+                    2.0,
+                    horizon_client::ui_theme::active_theme().danger,
+                );
+                ui.icon(
+                    Icon::Trash,
+                    trash[0] + (trash[2] - 18.0) * 0.5,
+                    trash[1] + (trash[3] - 18.0) * 0.5,
+                    18.0,
+                    horizon_client::ui_theme::active_theme().danger,
+                );
+                targets.push((trash, Action::DeleteAccount(index)));
             }
             let nav = 44.0;
             button(

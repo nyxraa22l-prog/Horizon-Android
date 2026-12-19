@@ -686,6 +686,12 @@ impl Wardrobe {
         }
     }
 
+    /// Where the Home screen shows the character, so a finger there can turn it
+    /// (all zeros when it is not shown).
+    pub fn set_rect(&mut self, rect: [f32; 4]) {
+        self.rect = rect;
+    }
+
     pub fn gesture(&mut self, touch: &winit::event::Touch, density: f32) -> bool {
         use winit::event::TouchPhase;
         let point = [

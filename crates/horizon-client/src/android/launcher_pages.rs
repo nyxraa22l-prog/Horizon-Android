@@ -325,6 +325,7 @@ pub(super) enum Action {
     SavedAccounts,
     SavedPage(bool),
     SelectAccount(usize),
+    DeleteAccount(usize),
     SelectOffline,
     WardrobeKind(bool),
     WardrobeSelect(usize),
@@ -582,6 +583,68 @@ fn toggle(
     }
 }
 
+/// Draws a list of setting cards. Section headers and narrow screens use one full-width column;
+/// otherwise the cards sit in two columns without their subtitles. Returns the content height.
+#[allow(clippy::too_many_arguments)]
+fn draw_setting_grid<'a>(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    list_targets: &mut Vec<([f32; 4], Action)>,
+    anim: &mut AnimState,
+    rows: impl IntoIterator<Item = (&'a str, &'a str, SettingControl<'a>)>,
+    content_x: f32,
+    content_w: f32,
+    top: f32,
+    list_top: f32,
+    list_bottom: f32,
+    scroll: f32,
+    step_y: f32,
+    card_h: f32,
+    allow_two: bool,
+) -> f32 {
+    let two = allow_two && content_w >= 560.0;
+    let gap = 10.0;
+    let half_w = (content_w - gap) * 0.5;
+    let cell_h = 54.0;
+    let cell_step = 60.0;
+    let mut cy = 0.0f32;
+    let mut col = 0usize;
+    for (title, sub, ctrl) in rows {
+        let full = !two || matches!(ctrl, SettingControl::SectionHeader(..));
+        if full {
+            if col == 1 {
+                cy += cell_step;
+                col = 0;
+            }
+            let y = top + cy - scroll;
+            if y + card_h >= list_top && y <= list_bottom {
+                draw_setting_card(
+                    ui, targets, list_targets, anim, content_x, y, content_w, card_h, title, sub,
+                    ctrl, false,
+                );
+            }
+            cy += step_y;
+        } else {
+            let x = content_x + col as f32 * (half_w + gap);
+            let y = top + cy - scroll;
+            if y + cell_h >= list_top && y <= list_bottom {
+                draw_setting_card(
+                    ui, targets, list_targets, anim, x, y, half_w, cell_h, title, sub, ctrl, true,
+                );
+            }
+            col += 1;
+            if col == 2 {
+                col = 0;
+                cy += cell_step;
+            }
+        }
+    }
+    if col == 1 {
+        cy += cell_step;
+    }
+    cy
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_setting_card(
     ui: &mut Ui,
@@ -595,6 +658,7 @@ fn draw_setting_card(
     title: &str,
     subtitle: &str,
     right_control: SettingControl<'_>,
+    compact: bool,
 ) {
     if let SettingControl::SectionHeader(badge, icon) = right_control {
         ui.rounded(x, y + 5.0, w, h - 8.0, 8.0, my3_surface());
@@ -677,25 +741,47 @@ fn draw_setting_card(
         );
     }
 
-    let text_max = (w - 236.0).max(90.0);
-    let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
-    ui.text(
-        Face::SemiBold,
-        15.0,
-        x + 16.0,
-        y + 10.0,
-        my3_text(),
-        &fitted_title,
-    );
-    let fitted_sub = ui.fit_text(Face::Regular, 13.0, subtitle, text_max);
-    ui.text(
-        Face::Regular,
-        13.0,
-        x + 16.0,
-        y + 34.0,
-        my3_muted(),
-        &fitted_sub,
-    );
+    if compact {
+        // Half-width card: the title only, vertically centered, next to its control.
+        let reserve = match &right_control {
+            SettingControl::Toggle(..) => 140.0,
+            SettingControl::Button(..) => 182.0f32.min(w * 0.44) + 24.0,
+            SettingControl::TextField { .. } => 186.0f32.min(w * 0.46) + 24.0,
+            SettingControl::Stepper(..) => 210.0,
+            SettingControl::Slider { .. } => 230.0,
+            SettingControl::SectionHeader(..) => 0.0,
+        };
+        let title_max = (w - reserve - 16.0).max(50.0);
+        let fitted_title = ui.fit_text(Face::SemiBold, 13.5, title, title_max);
+        ui.text(
+            Face::SemiBold,
+            13.5,
+            x + 14.0,
+            y + (h - 18.0) * 0.5,
+            my3_text(),
+            &fitted_title,
+        );
+    } else {
+        let text_max = (w - 236.0).max(90.0);
+        let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
+        ui.text(
+            Face::SemiBold,
+            15.0,
+            x + 16.0,
+            y + 10.0,
+            my3_text(),
+            &fitted_title,
+        );
+        let fitted_sub = ui.fit_text(Face::Regular, 13.0, subtitle, text_max);
+        ui.text(
+            Face::Regular,
+            13.0,
+            x + 16.0,
+            y + 34.0,
+            my3_muted(),
+            &fitted_sub,
+        );
+    }
 
     match right_control {
         SettingControl::SectionHeader(..) => {}
@@ -1549,6 +1635,12 @@ impl Launcher {
                     let skin_y = full_h - 56.0 - skin_h;
                     self.wardrobe.tick(true);
                     let walk = self.wardrobe.walk_offset();
+                    // A finger dragging on the character turns it; a tap still opens Skins.
+                    self.wardrobe.set_rect(if walk < 0.02 {
+                        [skin_x, skin_y, skin_w, skin_h]
+                    } else {
+                        [0.0; 4]
+                    });
                     let dx = -(skin_x + skin_w + 24.0) * walk;
                     self.wardrobe
                         .draw_character(&mut ui, skin_x + dx, skin_y, skin_w, skin_h);
@@ -1556,6 +1648,8 @@ impl Launcher {
                         self.targets
                             .push(([skin_x, skin_y, skin_w, skin_h], Action::Page(Page::Skins)));
                     }
+                } else {
+                    self.wardrobe.set_rect([0.0; 4]);
                 }
 
                 let is_launching = self.launching || self.session_worker.is_some();
@@ -1848,10 +1942,18 @@ impl Launcher {
             let cat_end = page_end.saturating_sub(bundled.len()).min(catalog_rows.len());
             let page_catalog_rows = &catalog_rows[cat_start..cat_end];
 
-            let cols: usize = if content_w >= 560.0 { 2 } else { 1 };
-            let card_gap = 8.0;
+            // Glass cards in a grid: three across on wide screens, two on medium, one when narrow.
+            let cols: usize = if content_w >= 620.0 {
+                3
+            } else if content_w >= 400.0 {
+                2
+            } else {
+                1
+            };
+            let card_gap = 10.0;
             let card_w = (content_w - card_gap * (cols as f32 - 1.0)) / cols as f32;
-            let row_h = 64.0;
+            let card_h = 114.0;
+            let row_h = card_h + card_gap;
             let row_count = (page_bundled.len() + page_catalog_rows.len()).div_ceil(cols);
             let top = tool_y + tool_h + if has_status { 18.0 } else { 8.0 };
             let bottom = h - 2.0;
@@ -1871,25 +1973,19 @@ impl Launcher {
                 let x = content_x + (slot % cols) as f32 * (card_w + card_gap);
                 let y = top + (slot / cols) as f32 * row_h - self.catalog.scroll;
                 let enabled = self.catalog.bundled_enabled.contains(*id);
-                let card_rect = [x, y, card_w - 92.0, 56.0];
-                let btn_rect = [x + card_w - 86.0, y + 14.0, 76.0, 28.0];
+                let card_rect = [x, y, card_w, card_h - 40.0];
+                let btn_rect = [x + 8.0, y + card_h - 36.0, card_w - 16.0, 28.0];
                 self.list_targets
                     .push((card_rect, Action::OpenBundledProject(id)));
                 self.list_targets
                     .push((btn_rect, Action::ToggleBundled(id)));
-                if y + 56.0 < top || y > bottom {
+                if y + card_h < top || y > bottom {
                     continue;
                 }
-                ui.rounded(x, y, card_w, 56.0, 14.0, my3_card_bg());
-                ui.stroke_rounded(
-                    x,
-                    y,
-                    card_w,
-                    56.0,
-                    14.0,
-                    1.0,
-                    if enabled { my3_accent() } else { my3_card_border() },
-                );
+                glass(&mut ui, x, y, card_w, card_h, 14.0, None);
+                if enabled {
+                    ui.stroke_rounded(x, y, card_w, card_h, 14.0, 1.5, my3_accent());
+                }
 
                 // Project icon: fetched Modrinth PFP if available, else a vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(*id) {
@@ -1902,27 +1998,27 @@ impl Launcher {
                     ui.icon(fallback_icon, x + 19.0, y + 19.0, 18.0, my3_accent());
                 }
 
-                let text_max = (card_w - 152.0).max(60.0);
+                let text_max = (card_w - 66.0).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 12.0, title, text_max);
                 let rich_desc = self
                     .catalog
                     .enriched_summaries
                     .get(*id)
                     .map_or(*description, String::as_str);
-                let summary = ui.fit_text(Face::Regular, 10.0, rich_desc, text_max);
+                let summary = ui.fit_text(Face::Regular, 10.0, rich_desc, card_w - 20.0);
                 ui.text(
                     Face::SemiBold,
-                    12.0,
-                    x + 55.0,
-                    y + 12.0,
+                    12.5,
+                    x + 54.0,
+                    y + 18.0,
                     my3_text(),
                     &fitted_title,
                 );
                 ui.text(
                     Face::Regular,
                     10.0,
-                    x + 55.0,
-                    y + 31.0,
+                    x + 10.0,
+                    y + 54.0,
                     my3_muted(),
                     &summary,
                 );
@@ -1944,17 +2040,16 @@ impl Launcher {
                 let x = content_x + (slot % cols) as f32 * (card_w + card_gap);
                 let y = top + (slot / cols) as f32 * row_h - self.catalog.scroll;
                 let download = self.catalog.download_label(p);
-                let card_rect = [x, y, card_w - 92.0, 56.0];
-                let btn_rect = [x + card_w - 86.0, y + 14.0, 76.0, 28.0];
+                let card_rect = [x, y, card_w, card_h - 40.0];
+                let btn_rect = [x + 8.0, y + card_h - 36.0, card_w - 16.0, 28.0];
                 self.list_targets.push((card_rect, Action::OpenProject(i)));
                 if download.is_none() {
                     self.list_targets.push((btn_rect, Action::Install(i)));
                 }
-                if y + 56.0 < top || y > bottom {
+                if y + card_h < top || y > bottom {
                     continue;
                 }
-                ui.rounded(x, y, card_w, 56.0, 14.0, my3_card_bg());
-                ui.stroke_rounded(x, y, card_w, 56.0, 14.0, 1.0, my3_card_border());
+                glass(&mut ui, x, y, card_w, card_h, 14.0, None);
 
                 // Project icon: fetched RGBA icon if ready, else a vector icon badge.
                 let drawn_icon = if let Some((iw, ih, rgba)) = self.catalog.icons.get(&p.id) {
@@ -1967,7 +2062,7 @@ impl Launcher {
                     ui.icon(fallback_icon, x + 19.0, y + 19.0, 18.0, my3_accent());
                 }
 
-                let text_max = (card_w - 152.0).max(60.0);
+                let text_max = (card_w - 66.0).max(60.0);
                 let title = ui.fit_text(Face::SemiBold, 12.0, &p.title, text_max);
                 let meta = if p.downloads > 0 {
                     format!("{} • {}", format_downloads(p.downloads), p.summary)
@@ -1979,9 +2074,9 @@ impl Launcher {
                         .map_or(p.summary.as_str(), String::as_str);
                     rich_summary.to_owned()
                 };
-                let summary = ui.fit_text(Face::Regular, 10.0, &meta, text_max);
-                ui.text(Face::SemiBold, 12.0, x + 55.0, y + 12.0, my3_text(), &title);
-                ui.text(Face::Regular, 10.0, x + 55.0, y + 31.0, my3_muted(), &summary);
+                let summary = ui.fit_text(Face::Regular, 10.0, &meta, card_w - 20.0);
+                ui.text(Face::SemiBold, 12.5, x + 54.0, y + 18.0, my3_text(), &title);
+                ui.text(Face::Regular, 10.0, x + 10.0, y + 54.0, my3_muted(), &summary);
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenProject(i)));
                 }
@@ -3061,20 +3156,10 @@ impl Launcher {
                 if y + card_h < top || y > bottom {
                     continue;
                 }
-                ui.rounded(content_x, y, content_w, card_h, 8.0, my3_card_bg());
-                ui.stroke_rounded(
-                    content_x,
-                    y,
-                    content_w,
-                    card_h,
-                    8.0,
-                    2.0,
-                    if item.enabled {
-                        my3_accent()
-                    } else {
-                        my3_card_border()
-                    },
-                );
+                glass(ui, content_x, y, content_w, card_h, 14.0, None);
+                if item.enabled {
+                    ui.stroke_rounded(content_x, y, content_w, card_h, 14.0, 1.5, my3_accent());
+                }
 
                 // Left project/mod icon or centered vector icon inside 44x44dp box
                 let kind_icon = match item.kind {
@@ -5068,25 +5153,26 @@ impl Launcher {
                     content_w + 4.0,
                     (list_bottom - list_top).max(1.0),
                 ]));
-                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
-                    let y = list_top + i as f32 * step_y - self.catalog.scroll;
-                    if y + card_h < list_top || y > list_bottom {
-                        continue;
-                    }
-                    draw_setting_card(
-                        ui,
-                        &mut self.targets,
-                        &mut self.list_targets,
-                        &mut self.anim,
-                        content_x,
-                        y,
-                        content_w,
-                        card_h,
-                        title,
-                        sub,
-                        ctrl,
-                    );
-                }
+                let grid_total = draw_setting_grid(
+                    ui,
+                    &mut self.targets,
+                    &mut self.list_targets,
+                    &mut self.anim,
+                    rows,
+                    content_x,
+                    content_w,
+                    list_top + 0.0,
+                    list_top,
+                    list_bottom,
+                    self.catalog.scroll,
+                    step_y,
+                    card_h,
+                    ime_top_dp.is_none(),
+                );
+                let grid_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                let grid_max = (0.0 + grid_total + grid_ime - (list_bottom - list_top)).max(0.0);
+                self.list_view = Some([list_top, list_bottom, grid_max]);
+                self.catalog.scroll = self.catalog.scroll.min(grid_max);
                 ui.set_clip(None);
             }
             SettingsCategory::Launcher => {
@@ -5209,25 +5295,26 @@ impl Launcher {
                     content_w + 4.0,
                     (list_bottom - list_top).max(1.0),
                 ]));
-                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
-                    let y = list_top + i as f32 * step_y - self.catalog.scroll;
-                    if y + card_h < list_top || y > list_bottom {
-                        continue;
-                    }
-                    draw_setting_card(
-                        ui,
-                        &mut self.targets,
-                        &mut self.list_targets,
-                        &mut self.anim,
-                        content_x,
-                        y,
-                        content_w,
-                        card_h,
-                        title,
-                        sub,
-                        ctrl,
-                    );
-                }
+                let grid_total = draw_setting_grid(
+                    ui,
+                    &mut self.targets,
+                    &mut self.list_targets,
+                    &mut self.anim,
+                    rows,
+                    content_x,
+                    content_w,
+                    list_top + 0.0,
+                    list_top,
+                    list_bottom,
+                    self.catalog.scroll,
+                    step_y,
+                    card_h,
+                    ime_top_dp.is_none(),
+                );
+                let grid_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                let grid_max = (0.0 + grid_total + grid_ime - (list_bottom - list_top)).max(0.0);
+                self.list_view = Some([list_top, list_bottom, grid_max]);
+                self.catalog.scroll = self.catalog.scroll.min(grid_max);
                 ui.set_clip(None);
             }
             SettingsCategory::Theme => {
@@ -6288,25 +6375,26 @@ impl Launcher {
                     }
                 }
 
-                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
-                    let y = list_top + studio_offset + i as f32 * step_y - self.catalog.scroll;
-                    if y + card_h < list_top || y > list_bottom {
-                        continue;
-                    }
-                    draw_setting_card(
-                        ui,
-                        &mut self.targets,
-                        &mut self.list_targets,
-                        &mut self.anim,
-                        content_x,
-                        y,
-                        content_w,
-                        card_h,
-                        title,
-                        sub,
-                        ctrl,
-                    );
-                }
+                let grid_total = draw_setting_grid(
+                    ui,
+                    &mut self.targets,
+                    &mut self.list_targets,
+                    &mut self.anim,
+                    rows,
+                    content_x,
+                    content_w,
+                    list_top + studio_offset,
+                    list_top,
+                    list_bottom,
+                    self.catalog.scroll,
+                    step_y,
+                    card_h,
+                    ime_top_dp.is_none(),
+                );
+                let grid_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                let grid_max = (studio_offset + grid_total + grid_ime - (list_bottom - list_top)).max(0.0);
+                self.list_view = Some([list_top, list_bottom, grid_max]);
+                self.catalog.scroll = self.catalog.scroll.min(grid_max);
                 ui.set_clip(None);
             }
             SettingsCategory::Experimental => {
@@ -6386,25 +6474,26 @@ impl Launcher {
                     content_w + 4.0,
                     (list_bottom - list_top).max(1.0),
                 ]));
-                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
-                    let y = list_top + i as f32 * step_y - self.catalog.scroll;
-                    if y + card_h < list_top || y > list_bottom {
-                        continue;
-                    }
-                    draw_setting_card(
-                        ui,
-                        &mut self.targets,
-                        &mut self.list_targets,
-                        &mut self.anim,
-                        content_x,
-                        y,
-                        content_w,
-                        card_h,
-                        title,
-                        sub,
-                        ctrl,
-                    );
-                }
+                let grid_total = draw_setting_grid(
+                    ui,
+                    &mut self.targets,
+                    &mut self.list_targets,
+                    &mut self.anim,
+                    rows,
+                    content_x,
+                    content_w,
+                    list_top + 0.0,
+                    list_top,
+                    list_bottom,
+                    self.catalog.scroll,
+                    step_y,
+                    card_h,
+                    ime_top_dp.is_none(),
+                );
+                let grid_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                let grid_max = (0.0 + grid_total + grid_ime - (list_bottom - list_top)).max(0.0);
+                self.list_view = Some([list_top, list_bottom, grid_max]);
+                self.catalog.scroll = self.catalog.scroll.min(grid_max);
                 ui.set_clip(None);
             }
             SettingsCategory::Diagnostics => {
@@ -6465,25 +6554,26 @@ impl Launcher {
                     content_w + 4.0,
                     (list_bottom - list_top).max(1.0),
                 ]));
-                for (i, (title, sub, ctrl)) in rows.into_iter().enumerate() {
-                    let y = list_top + i as f32 * step_y - self.catalog.scroll;
-                    if y + card_h < list_top || y > list_bottom {
-                        continue;
-                    }
-                    draw_setting_card(
-                        ui,
-                        &mut self.targets,
-                        &mut self.list_targets,
-                        &mut self.anim,
-                        content_x,
-                        y,
-                        content_w,
-                        card_h,
-                        title,
-                        sub,
-                        ctrl,
-                    );
-                }
+                let grid_total = draw_setting_grid(
+                    ui,
+                    &mut self.targets,
+                    &mut self.list_targets,
+                    &mut self.anim,
+                    rows,
+                    content_x,
+                    content_w,
+                    list_top + 0.0,
+                    list_top,
+                    list_bottom,
+                    self.catalog.scroll,
+                    step_y,
+                    card_h,
+                    ime_top_dp.is_none(),
+                );
+                let grid_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                let grid_max = (0.0 + grid_total + grid_ime - (list_bottom - list_top)).max(0.0);
+                self.list_view = Some([list_top, list_bottom, grid_max]);
+                self.catalog.scroll = self.catalog.scroll.min(grid_max);
                 ui.set_clip(None);
             }
             SettingsCategory::Account => {
@@ -7516,6 +7606,13 @@ impl Launcher {
                 self.login.refresh_status();
                 self.refresh_wardrobe_account();
             }
+            Some(Action::DeleteAccount(index)) => {
+                self.login.remove_saved(index);
+                self.session_ready = false;
+                self.prepared_session = None;
+                self.session_worker = None;
+                self.refresh_wardrobe_account();
+            }
             Some(Action::SelectOffline) => {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.editing = None;
@@ -8510,6 +8607,11 @@ impl Launcher {
                 window.request_redraw();
             }
             return Ok(());
+        }
+        if self.catalog.page == Page::Play && !self.login.visible && self.worker.is_none() {
+            // Home: the character follows a finger dragged on it; the tap logic below still runs.
+            let density = self.ui_density();
+            let _ = self.wardrobe.gesture(&t, density);
         }
         self.focus = None;
         self.pending_focus = None;
