@@ -2010,10 +2010,17 @@ impl Catalog {
         } else if self.page == Page::Shaders
             && self.config.shader_source == crate::shader_catalog::Origin::Horizon
         {
-            format!(
-                "{} Horizon Native Shaders (.hshader) — tap Install to activate",
-                items.len()
-            )
+            if horizon_client::ui_theme::i18n::indonesian() {
+                format!(
+                    "{} Shader Horizon (.hshader) — ketuk Pasang untuk mengaktifkan",
+                    items.len()
+                )
+            } else {
+                format!(
+                    "{} Horizon Native Shaders (.hshader) — tap Install to activate",
+                    items.len()
+                )
+            }
         } else if self.page == Page::Mods {
             let bundled_matches = horizon_client::mod_list::ANDROID_BUNDLED
                 .iter()

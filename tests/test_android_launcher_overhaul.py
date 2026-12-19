@@ -759,7 +759,7 @@ class LauncherOverhaulTests(unittest.TestCase):
 
         # 5. Homepage shows selected Renderer mode and downloaded version Changelogs
         self.assertIn("Action::Renderer", launcher_pages)
-        self.assertIn("Minecraft 26.3 • Profile {} • {}", launcher_pages)
+        self.assertIn("Minecraft 26.3 • {} {} • {} {} • {}", launcher_pages)
 
         # 6. Duplicate control preset name confirmation dialog (Save to replace or Cancel)
         self.assertIn("pub duplicate_name_confirm_open: bool,", editor)

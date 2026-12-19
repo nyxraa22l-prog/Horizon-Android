@@ -2165,8 +2165,12 @@ impl<'a> Ui<'a> {
         let h = if lines.is_empty() { 40.0 } else { h - 4.0 };
         let x = right - w + (1.0 - a) * 14.0;
         let al = |c: u32, k: f32| color::with_alpha(c, (k * a).clamp(0.0, 1.0));
-        self.rounded(x, y, w, h, 12.0, al(theme.surface_bright, 0.98));
-        self.stroke_rounded(x, y, w, h, 12.0, 1.0, al(accent, 0.55));
+        let white = color::hex(0xFFFFFF, 255);
+        self.rounded(x, y, w, h, 12.0, al(theme.surface_bright, 0.66));
+        self.rounded(x, y, w, h, 12.0, al(white, 0.08));
+        self.stroke_rounded(x, y, w, h, 12.0, 1.0, al(white, 0.26));
+        self.rounded(x + 9.0, y + 1.0, w - 18.0, 1.0, 0.5, al(white, 0.34));
+        self.rounded(x + 1.0, y + 9.0, 2.5, (h - 18.0).max(4.0), 1.2, al(accent, 0.85));
         self.rounded(x + 10.0, y + 9.0, 24.0, 24.0, 12.0, al(accent, 0.22));
         self.icon(
             if kind == 2 {
@@ -3696,6 +3700,12 @@ impl<'a> Ui<'a> {
 
     /// Renders a clean, modern, minimal animated Horizon intro screen centered on the
     /// procedural Horizon `H` logo with real initialization progress and smooth cross-dissolve.
+    /// Centre and size of the mark on the opening screen, for the launcher to draw the logo.
+    pub fn intro_mark_layout(&self) -> (f32, f32, f32) {
+        let cy = (self.h * 0.37).clamp(110.0, self.h - 150.0);
+        (self.w * 0.5, cy, (self.h * 0.19).clamp(64.0, 88.0))
+    }
+
     pub fn draw_horizon_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
         let real_prog = loading_progress.clamp(0.0, 1.0);
         let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
@@ -3719,7 +3729,20 @@ impl<'a> Ui<'a> {
         let cx = w * 0.5;
         let cy = (h * 0.37).clamp(110.0, h - 150.0);
         let mark_size = (h * 0.19).clamp(64.0, 88.0);
-        self.draw_animated_horizon_mark(cx, cy, mark_size, elapsed, dissolve);
+        // The LumiNyx mark itself is drawn by the launcher on top of this halo.
+        let halo_t = motion::ease_out_cubic((elapsed / 0.6).clamp(0.0, 1.0)) * dissolve;
+        let breathe = (elapsed * 2.4).sin() * 0.5 + 0.5;
+        for (grow, alpha) in [(1.5, 0.05), (1.15, 0.08)] {
+            let size = mark_size * grow * (0.85 + 0.15 * halo_t) + breathe * 6.0;
+            self.rounded(
+                cx - size * 0.5,
+                cy - size * 0.5,
+                size,
+                size,
+                size * 0.5,
+                color::with_alpha(theme.accent, alpha * halo_t),
+            );
+        }
 
         let title_t =
             motion::ease_out_cubic(((elapsed - 0.18).max(0.0) / 0.42).clamp(0.0, 1.0)) * dissolve;
@@ -3732,7 +3755,7 @@ impl<'a> Ui<'a> {
                 cx,
                 title_y,
                 color::with_alpha(theme.text_primary, title_t),
-                "HORIZON",
+                "LumiNyx",
             );
             let sub_y = title_y + 32.0;
             self.text_centered(
@@ -3741,7 +3764,7 @@ impl<'a> Ui<'a> {
                 cx,
                 sub_y,
                 color::with_alpha(theme.text_muted, title_t * 0.9),
-                "RUST EDITION  •  ANDROID LAUNCHER",
+                "LAUNCHER  •  ANDROID",
             );
 
             // Real initialization progress indicator
@@ -4921,6 +4944,23 @@ pub mod i18n {
         "Export" => Some("Ekspor"),
         "Delete" => Some("Hapus"),
         "Close" => Some("Tutup"),
+        "Online servers" => Some("Server online"),
+        "Custom skins" => Some("Skin kustom"),
+        "Singleplayer & LAN" => Some("Singleplayer dan LAN"),
+        "Sign In" => Some("Masuk"),
+        "Set Up" => Some("Atur"),
+        "Microsoft / Xbox" => Some("Microsoft / Xbox"),
+        "Versions" => Some("Versi"),
+        "Open Mods" => Some("Buka Mod"),
+        "Nothing installed yet" => Some("Belum ada yang terpasang"),
+        "Import a file or browse the Mods page" => Some("Impor file atau cari di halaman Mod"),
+        "Resource Packs" => Some("Pack"),
+        "Sort: Name" => Some("Urut: Nama"),
+        "Sort: Type" => Some("Urut: Tipe"),
+        "Sort: Size" => Some("Urut: Ukuran"),
+        "Sort: Status" => Some("Urut: Status"),
+        "+ Import" => Some("+ Impor"),
+        "Installed (Tap to Disable)" => Some("Terpasang (ketuk untuk matikan)"),
         "Verify" => Some("Verifikasi"),
         "Rename" => Some("Ganti nama"),
         "Back" => Some("Kembali"),

@@ -102,7 +102,11 @@ impl Login {
     pub fn status(&self, offline_name: &str) -> String {
         match (&self.profile, self.signed_in) {
             (Some(name), true) => {
-                format!("Already signed in as {name} · {}", self.provider_name())
+                if horizon_client::ui_theme::i18n::indonesian() {
+                    format!("Sudah masuk sebagai {name} · {}", self.provider_name())
+                } else {
+                    format!("Already signed in as {name} · {}", self.provider_name())
+                }
             }
             (Some(name), false) => format!("Sign-in required for {name}"),
             _ if self.pending() => "Signing in...".into(),
@@ -409,7 +413,10 @@ impl Login {
         } else {
             let line = if let Some(name) = &self.profile {
                 if self.signed_in {
-                    format!("Already signed in as {name}")
+                    loc_id(
+                        format!("Already signed in as {name}"),
+                        format!("Sudah masuk sebagai {name}"),
+                    )
                 } else {
                     format!("Sign in to use {name}")
                 }
@@ -1174,4 +1181,12 @@ fn paragraph(ui: &mut Ui, x: f32, y: f32, w: f32, text: &str, tone: u32, max_lin
         row += 1;
     }
     y + row as f32 * 18.0
+}
+
+fn loc_id(en: String, id: String) -> String {
+    if horizon_client::ui_theme::i18n::indonesian() {
+        id
+    } else {
+        en
+    }
 }
