@@ -58,7 +58,7 @@ pub(crate) fn intercept(frame: &[u8], threshold: Option<usize>) -> bool {
                 ours(rest)
             } else {
                 let Ok(size) = usize::try_from(size) else { return false };
-                if size > 1 << 21 {
+                if size > 1 << 15 {
                     return false;
                 }
                 let mut head = Vec::new();

@@ -144,6 +144,11 @@ pub fn decompress_slice(
     frame: &[u8],
     threshold: Option<usize>,
 ) -> Result<std::borrow::Cow<'_, [u8]>> {
+    // Voice chat messages never reach the game's decoder: they are queued for the client's tick
+    // and an empty body (which the reader skips) goes on instead.
+    if voicechat_payloads::intercept(frame, threshold) {
+        return Ok(std::borrow::Cow::Borrowed(&[]));
+    }
     let Some(threshold) = threshold else {
         return Ok(std::borrow::Cow::Borrowed(frame));
     };
@@ -181,11 +186,6 @@ pub mod voicechat_payloads;
 
 /// Undo compression on a frame, giving the packet body (id + payload).
 pub fn decompress(frame: Vec<u8>, threshold: Option<usize>) -> Result<Vec<u8>> {
-    // Voice chat messages never reach the game's decoder: they are queued for the client's tick
-    // and an empty body (which the reader skips) goes on instead.
-    if voicechat_payloads::intercept(&frame, threshold) {
-        return Ok(Vec::new());
-    }
     if threshold.is_none() {
         return Ok(frame);
     }
