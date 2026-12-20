@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 cpal = "0.16"
 log = "0.4"
+nnnoiseless = "0.5"
 png = "0.18"
 ring = "0.17"
 

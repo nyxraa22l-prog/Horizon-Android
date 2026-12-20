@@ -5,6 +5,7 @@ pub mod proto;
 mod opus;
 mod mixer;
 mod device;
+mod denoise;
 mod client;
 pub mod icons;
 

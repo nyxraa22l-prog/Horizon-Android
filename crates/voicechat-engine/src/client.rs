@@ -515,8 +515,11 @@ fn microphone(frames: Receiver<Vec<f32>>) {
     let mut sequence: i64 = 0;
     let mut hold_until = Instant::now();
     let mut last_on: Option<*const Shared> = None;
+    let mut denoiser = crate::denoise::Denoiser::new();
     loop {
-        let Ok(frame) = frames.recv() else { return };
+        let Ok(mut frame) = frames.recv() else { return };
+        // Hum and noise out before anything measures or sends the voice.
+        denoiser.process(&mut frame);
         let gain = f(&mic.gain);
         let samples: Vec<f32> = frame.iter().map(|&x| (x * gain).clamp(-1.0, 1.0)).collect();
         let rms = (samples.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / FRAME as f64).sqrt();
