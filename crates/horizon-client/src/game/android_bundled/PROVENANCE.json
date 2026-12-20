@@ -26,5 +26,12 @@
     "repository": "https://github.com/d3grando/smartf3",
     "license": "MIT",
     "changes": "Static Android adapters; helper visibility/names adapted; reset profile state. SmartF3 preserves the Android F3 scale and code-of-conduct screen."
+  },
+  {
+    "id": "voicechat",
+    "commit": "07b7ea30d02973e7bc7579ea1e914dac2a9eca01",
+    "repository": "Complex Voice Chat 2.0.0 (voicechat.hnmod, supplied by the LumiNyx owner)",
+    "license": "MIT (bundled libopus 1.5.2: BSD-3-Clause, see crates/voicechat-engine/data/opus/COPYING)",
+    "changes": "Static Android adapters; engine kept as the voicechat_engine crate; menu in horizon-client-render options_ui; plugin-message intercept in horizon-protocol frame.rs; hooks wired in android_bundled.rs."
   }
 ]

@@ -53,6 +53,38 @@ mod zoom_settings;
 mod zoom_click;
 
 #[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/runtime.rs"]
+pub(super) mod official_voicechat;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_list.rs"]
+mod voicechat_list;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_settings.rs"]
+mod voicechat_settings;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_click.rs"]
+mod voicechat_click;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_keys.rs"]
+mod voicechat_keys;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_tick.rs"]
+mod voicechat_tick;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_hud.rs"]
+mod voicechat_hud;
+
+#[cfg(target_os = "android")]
+#[path = "android_bundled/voicechat/voicechat_frame.rs"]
+mod voicechat_frame;
+
+#[cfg(target_os = "android")]
 #[path = "android_bundled/minimap/runtime.rs"]
 pub(super) mod official_minimap;
 
@@ -558,7 +590,7 @@ fn scan_dynamic_mods_unlocked() {
         if let Some(parsed) = parsed_opt {
             if matches!(
                 parsed.id.as_str(),
-                "zoom" | "minimap" | "recipes" | "smartf3"
+                "zoom" | "minimap" | "recipes" | "smartf3" | "voicechat"
             ) {
                 continue;
             }
@@ -981,6 +1013,7 @@ pub(super) fn native_key(game: &mut Game<'_>, key: &str, pressed: bool) {
     #[cfg(target_os = "android")]
     {
         zoom_key::run(&mut *game, key, pressed);
+        voicechat_keys::run(&mut *game, key, pressed);
     }
 
     ensure_dynamic_mods_loaded(game, false);
@@ -1075,6 +1108,7 @@ pub(super) fn native_mods(game: &mut Game<'_>, mods: &mut Vec<NativeMod>) {
     #[cfg(target_os = "android")]
     {
         zoom_list::run(&mut *mods);
+        voicechat_list::run(&mut *mods);
         minimap_list::run(&mut *mods);
         recipes_list::run(&mut *mods);
         smartf3_list::run(&mut *mods);
@@ -1101,6 +1135,7 @@ pub(super) fn native_settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut V
     #[cfg(target_os = "android")]
     {
         zoom_settings::run(&mut *game, mod_id, &mut *buttons);
+        voicechat_settings::run(&mut *game, mod_id, &mut *buttons);
         minimap_settings::run(&mut *game, mod_id, &mut *buttons);
         recipes_settings::run(&mut *game, mod_id, &mut *buttons);
         smartf3_settings::run(&mut *game, mod_id, &mut *buttons);
@@ -1333,6 +1368,7 @@ pub(super) fn native_settings_click(game: &mut Game<'_>, mod_id: &str, button: u
     #[cfg(target_os = "android")]
     {
         zoom_click::run(&mut *game, mod_id, button);
+        voicechat_click::run(&mut *game, mod_id, button);
         minimap_click::run(&mut *game, mod_id, button);
         recipes_click::run(&mut *game, mod_id, button);
         smartf3_click::run(&mut *game, mod_id, button);
@@ -1662,6 +1698,7 @@ pub(super) fn native_frame(game: &mut Game<'_>, elapsed: Duration) {
     #[cfg(target_os = "android")]
     {
         recipes_frame::run(&mut *game);
+        voicechat_frame::run(&mut *game);
     }
 }
 
@@ -1734,6 +1771,8 @@ pub(super) fn native_command(game: &mut Game<'_>, command: &str, ran: &mut bool)
 }
 
 pub(super) fn native_tick(game: &mut Game<'_>) {
+    #[cfg(target_os = "android")]
+    voicechat_tick::run(&mut *game);
     ensure_dynamic_mods_loaded(game, false);
     let mut play_thunder: Option<([f64; 3], f32, f32, i32)> = None;
     let mut want_fullbright: Option<f32> = None;
@@ -1893,6 +1932,8 @@ pub(super) fn native_hud(
     batch: &mut horizon_client::hud::HudBatch,
     corners: &mut horizon_client::extras_hud::Corners,
 ) {
+    #[cfg(target_os = "android")]
+    voicechat_hud::run(&mut *game, &mut *batch, &mut *corners);
     ensure_dynamic_mods_loaded(game, false);
     use horizon_client::extras::Corner;
 

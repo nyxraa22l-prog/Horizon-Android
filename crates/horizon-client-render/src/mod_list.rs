@@ -40,7 +40,7 @@ pub fn is_live_disabled(mod_id: &str) -> Option<bool> {
 }
 
 /// Fixed native modules compiled into Android APKs, all opt-in.
-pub const ANDROID_BUNDLED: [(&str, &str, &str); 4] = [
+pub const ANDROID_BUNDLED: [(&str, &str, &str); 5] = [
     (
         "zoom",
         "Zoom",
@@ -60,6 +60,11 @@ pub const ANDROID_BUNDLED: [(&str, &str, &str); 4] = [
         "smartf3",
         "SmartF3",
         "Configurable modules for the F3 debug screen",
+    ),
+    (
+        "voicechat",
+        "Complex Voice Chat",
+        "Proximity voice chat for servers with Simple Voice Chat; V opens the menu",
     ),
 ];
 

@@ -82,6 +82,8 @@ arboard = { version = "3.6.1", default-features = false, features = ["wayland-da
 
 [target.'cfg(target_os = "android")'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
+# Complex Voice Chat (bundled mod): protocol, Opus, UDP and audio.
+voicechat_engine = { path = "../voicechat-engine" }
 
 [target.'cfg(windows)'.dependencies]
 # Use the registered URI handler without routing links through Explorer/cmd.
