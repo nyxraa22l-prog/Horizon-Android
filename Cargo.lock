@@ -1641,6 +1641,7 @@ dependencies = [
  "toml",
  "ureq",
  "url",
+ "voicechat_engine",
  "wgpu",
  "winit",
  "zip",
