@@ -114,6 +114,23 @@ public final class HorizonActivity extends android.app.NativeActivity {
         applyGameState(false);
         NativeMods.started(this);
         askModPermissions();
+        askVoiceChatMicrophone();
+    }
+
+    /** Complex Voice Chat is bundled, not a native mod, so its microphone permission is asked here. */
+    private void askVoiceChatMicrophone() {
+        runOnUiThread(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(
+                                    new String[] {android.Manifest.permission.RECORD_AUDIO},
+                                    REQUEST_MOD_PERMISSIONS);
+                        }
+                    }
+                });
     }
 
     private void askModPermissions() {
