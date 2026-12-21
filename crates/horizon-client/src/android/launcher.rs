@@ -134,6 +134,8 @@ impl Launcher {
             }
         });
         let mut catalog = Catalog::new(&home);
+        // Warm the built-in mods' icons in the background so the Mods tab opens ready.
+        catalog.fetch_icons(&home);
         if crate::diagnostics::previous_unclean(&home) {
             catalog.status = crate::diagnostics::summary(&home);
         }

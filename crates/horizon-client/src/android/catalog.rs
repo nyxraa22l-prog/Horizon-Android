@@ -1619,7 +1619,9 @@ impl Catalog {
         const ICON_WORKER_THREADS: usize = 6;
         // Collect candidate icon tasks, prioritizing currently visible page items first!
         let mut raw_tasks: Vec<(String, String, Option<String>, Kind, browser::SourceId)> = Vec::new();
-        if self.page == Page::Mods {
+        // The built-in mods' icons are also fetched from the Home page (at start), so they are
+        // ready by the time the Mods tab opens.
+        if matches!(self.page, Page::Mods | Page::Play) {
             for (id, title, _) in horizon_client::mod_list::ANDROID_BUNDLED {
                 if !self.icons.contains_key(id) {
                     raw_tasks.push((

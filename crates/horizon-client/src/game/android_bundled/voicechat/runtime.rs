@@ -49,6 +49,9 @@ pub struct Settings {
 
 /// The look's settings, by the keys they're kept under.
 const LOOK_KEYS: [&str; 9] = ["theme", "opacity", "size", "animations", "show_hud", "hud_style", "hud_corner", "hud_scale", "announce"];
+/// The look's saved settings are only kept while this matches what was saved with them; a new
+/// look (new defaults) bumps it, so an update over an old install shows the new look once.
+const LOOK_REV: &str = "2";
 
 impl Settings {
     fn read(get: impl Fn(&str) -> Option<String>) -> Self {
@@ -69,9 +72,11 @@ impl Settings {
                 .unwrap_or_else(|| "blue".into()),
             look: {
                 let mut look = menu::Prefs::default();
-                for k in LOOK_KEYS {
-                    if let Some(v) = get(k) {
-                        look.set(k, &v);
+                if get("look_rev").as_deref() == Some(LOOK_REV) {
+                    for k in LOOK_KEYS {
+                        if let Some(v) = get(k) {
+                            look.set(k, &v);
+                        }
                     }
                 }
                 look
@@ -149,6 +154,7 @@ impl Settings {
             ("colour", self.colour.clone()),
         ];
         out.extend(LOOK_KEYS.iter().map(|k| (*k, self.look_value(k))));
+        out.push(("look_rev", LOOK_REV.to_owned()));
         out
     }
     pub fn engine(&self) -> voicechat_engine::Settings {

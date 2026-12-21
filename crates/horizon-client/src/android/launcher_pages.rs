@@ -2038,14 +2038,30 @@ impl Launcher {
                     ui.rounded(x + 10.0, y + 10.0, 36.0, 36.0, 10.0, my3_accent_soft());
                     ui.icon(fallback_icon, x + 19.0, y + 19.0, 18.0, my3_accent());
                 }
+                if *id == "voicechat" {
+                    // The setup's author logo on the icon's corner, like in the detail dialog.
+                    let (bx, by, bs) = (x + 10.0 + 36.0 - 14.0, y + 10.0 + 36.0 - 14.0, 18.0);
+                    ui.rounded(bx - 1.5, by - 1.5, bs + 3.0, bs + 3.0, (bs + 3.0) * 0.5, my3_surface());
+                    nyxraa_badge(&mut ui, bx, by, bs);
+                }
 
                 let text_max = (card_w - 66.0).max(60.0);
                 let fitted_title = ui.fit_text(Face::SemiBold, 12.0, title, text_max);
-                let rich_desc = self
-                    .catalog
-                    .enriched_summaries
-                    .get(*id)
-                    .map_or(*description, String::as_str);
+                // The voice chat card always uses the launcher's own text, in its language; the
+                // saved online summary (from an older install) must not replace it.
+                let voice_desc;
+                let rich_desc: &str = if *id == "voicechat" {
+                    voice_desc = loc(
+                        "Proximity voice chat with groups; press V in game. Settings by Nyxraa",
+                        "Voice chat jarak dekat dengan grup; tekan V di game. Setelan oleh Nyxraa",
+                    );
+                    &voice_desc
+                } else {
+                    self.catalog
+                        .enriched_summaries
+                        .get(*id)
+                        .map_or(*description, String::as_str)
+                };
                 let summary = ui.fit_text(Face::Regular, 10.0, rich_desc, card_w - 20.0);
                 ui.text(
                     Face::SemiBold,
