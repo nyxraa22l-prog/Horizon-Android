@@ -2236,6 +2236,9 @@ impl OptionsUi {
     }
     #[cfg(target_os = "android")]
     pub fn android_edit_value(&mut self, atlas: &HudAtlas) -> String {
+        if voicechat_menu::typing() {
+            return voicechat_menu::edit_value();
+        }
         if self.page() == Page::Packs
             && let Some(pack) = &mut self.pack_screen
         {

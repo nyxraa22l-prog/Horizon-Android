@@ -44,13 +44,15 @@ const FAINT: Rgba = (100, 107, 120, 255);
 const SHADOW: Rgba = (0, 0, 0, 90);
 
 /// The panel's height of header, sidebar width, a row, the gaps.
-const TOP: f32 = 28.0;
-const SIDE: f32 = 92.0;
-const ROW: f32 = 20.0;
-const GAP: f32 = 4.0;
+const TOP: f32 = 30.0;
+const SIDE: f32 = 100.0;
+const ROW: f32 = 26.0;
+const GAP: f32 = 5.0;
 const PAD: f32 = 8.0;
+/// A text box's height (big enough to tap).
+const FIELD_H: f32 = 24.0;
 /// Small, normal and large panels (at most; smaller screens shrink them).
-const SIZES_PX: [(f32, f32); 3] = [(360.0, 214.0), (430.0, 262.0), (510.0, 312.0)];
+const SIZES_PX: [(f32, f32); 3] = [(400.0, 236.0), (470.0, 276.0), (540.0, 320.0)];
 
 pub const THEMES: [&str; 6] = ["blue", "grey", "black", "white", "red", "rainbow"];
 pub const SIZES: [&str; 3] = ["Small", "Normal", "Large"];
@@ -87,13 +89,13 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: "blue".into(),
-            opacity: 0.96,
+            opacity: 0.55,
             size: 1,
             animations: true,
             show_hud: true,
-            hud_style: 0,
+            hud_style: 1,
             hud_corner: 0,
-            hud_scale: 1.0,
+            hud_scale: 1.5,
             announce: true,
         }
     }
@@ -106,7 +108,7 @@ impl Prefs {
         let index = |n: usize| value.parse::<u8>().ok().filter(|v| (*v as usize) < n).unwrap_or(0);
         match key {
             "theme" if THEMES.contains(&value) => self.theme = value.to_owned(),
-            "opacity" => self.opacity = num(0.5, 1.0, 0.96),
+            "opacity" => self.opacity = num(0.25, 1.0, 0.55),
             "size" => self.size = index(SIZES.len()),
             "animations" => self.animations = flag(),
             "show_hud" => self.show_hud = flag(),
@@ -389,6 +391,11 @@ pub fn typing() -> bool {
     with_state(|s| s.open && s.focus.is_some())
 }
 
+/// The text in the box being typed into (the phone keyboard starts from it).
+pub fn edit_value() -> String {
+    with_state(|s| s.focus.and_then(|f| s.fields.get(&f).cloned()).unwrap_or_default())
+}
+
 /// Whether the menu stands in for the page `options` shows.
 pub fn shows(options: &OptionsUi) -> bool {
     is_open() && options.page() == Page::Credits
@@ -606,7 +613,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
     let full = col.w;
     match s.tab {
         Tab::Players => {
-            col.put(15.0, input(s, Field::Search, "Search players...", false));
+            col.put(FIELD_H, input(s, Field::Search, "Search players...", false));
             if let Some(p) = &v.problem {
                 col.text(p.clone(), BAD);
             }
@@ -701,9 +708,9 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
         Tab::Create => {
             col.heading("NEW GROUP");
             col.text("Name", DIM);
-            col.put(15.0, input(s, Field::Name, "Type a name...", false));
+            col.put(FIELD_H, input(s, Field::Name, "Type a name...", false));
             col.text("Password (leave empty for none)", DIM);
-            col.put(15.0, input(s, Field::Password, "No password", true));
+            col.put(FIELD_H, input(s, Field::Password, "No password", true));
             col.text("Type", DIM);
             col.row(
                 ROW - 2.0,
@@ -721,7 +728,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             let name = v.groups.iter().find(|g| g.id == id).map_or("this group".to_owned(), |g| g.name.clone());
             col.heading("PASSWORD NEEDED");
             col.text(format!("\"{name}\" has a password."), DIM);
-            col.put(15.0, input(s, Field::JoinPassword, "Type the password...", true));
+            col.put(FIELD_H, input(s, Field::JoinPassword, "Type the password...", true));
             col.y += 4.0;
             col.row(ROW, vec![
                 button("Cancel", Act::Go(Tab::Groups)),
@@ -768,7 +775,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             let p = &v.prefs;
             col.heading("MENU THEME");
             col.row(26.0, THEMES.iter().map(|t| Kind::Theme { name: (*t).to_owned(), lit: p.theme == *t }).collect());
-            col.put(ROW, Kind::Slider { id: Slider::Opacity, label: "Opacity".into(), value: p.opacity, min: 0.5, max: 1.0, text: pct(p.opacity), meter: None });
+            col.put(ROW, Kind::Slider { id: Slider::Opacity, label: "Opacity".into(), value: p.opacity, min: 0.25, max: 1.0, text: pct(p.opacity), meter: None });
             col.row(ROW - 2.0, SIZES.iter().enumerate().map(|(k, n)| choice(*n, p.size as usize == k, set("size", k))).collect());
             col.put(ROW, Kind::Toggle { label: "Animations".into(), on: p.animations, act: set("animations", !p.animations) });
             col.heading("MIC ICON COLOUR");
@@ -849,8 +856,151 @@ fn disc(batch: &mut HudBatch, atlas: &HudAtlas, cx: f32, cy: f32, radius: f32, c
     }
 }
 
+static INDONESIAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the menu speaks Indonesian (the launcher's language setting; the game says so each frame).
+pub fn set_indonesian(on: bool) {
+    INDONESIAN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The menu's words in Indonesian when the launcher is set to it (what isn't here is shown as it is).
+fn tr(text: &str) -> String {
+    if !INDONESIAN.load(std::sync::atomic::Ordering::Relaxed) {
+        return text.to_owned();
+    }
+    let exact = match text {
+        "Complex Voice Chat" => "Complex Voice Chat",
+        "Players" => "Pemain",
+        "Groups" => "Grup",
+        "Audio" => "Audio",
+        "Talking" => "Bicara",
+        "Customize" => "Tampilan",
+        "Groups > New group" => "Grup > Grup baru",
+        "Groups > Password" => "Grup > Password",
+        "Audio > Microphone" => "Audio > Mikrofon",
+        "Audio > Speakers" => "Audio > Speaker",
+        "Microphone" => "Mikrofon",
+        "Voice chat" => "Voice chat",
+        "Search players..." => "Cari pemain...",
+        "Join a server with voice chat to talk." => "Masuk server voice chat dulu.",
+        "Nobody else here has voice chat right now." => "Belum ada pemain lain yang pakai voice chat.",
+        "Nobody matches your search." => "Tidak ada yang cocok.",
+        "Unmute" => "Nyala",
+        "Mute" => "Bisu",
+        "Join a server with voice chat to use groups." => "Masuk server voice chat dulu untuk pakai grup.",
+        "This server has groups turned off." => "Grup dimatikan di server ini.",
+        "YOUR GROUP" => "GRUP KAMU",
+        "Just you" => "Cuma kamu",
+        "Leave group" => "Keluar grup",
+        "+  Create a group" => "+  Buat grup",
+        "No other groups yet. Make one and invite your friends!" => "Belum ada grup lain. Buat satu dan ajak temanmu!",
+        "NEW GROUP" => "GRUP BARU",
+        "Name" => "Nama",
+        "Type a name..." => "Ketik nama...",
+        "Password (leave empty for none)" => "Password (kosongkan kalau tidak ada)",
+        "No password" => "Tanpa password",
+        "Type" => "Jenis",
+        "Normal" => "Biasa",
+        "Open" => "Terbuka",
+        "Isolated" => "Terpisah",
+        "Members hear each other and players nearby." => "Anggota saling dengar, pemain di dekat juga.",
+        "Players nearby hear the group as well." => "Pemain di dekat ikut mendengar grup.",
+        "Members hear only each other." => "Anggota hanya mendengar satu sama lain.",
+        "Cancel" => "Batal",
+        "Create" => "Buat",
+        "Join" => "Gabung",
+        "PASSWORD NEEDED" => "BUTUH PASSWORD",
+        "Type the password..." => "Ketik password...",
+        "DEVICES" => "PERANGKAT",
+        "VOLUME" => "VOLUME",
+        "Everyone" => "Semua",
+        "Mic boost" => "Penguat mic",
+        "HOW YOU TALK" => "CARA BICARA",
+        "Voice activation" => "Suara otomatis",
+        "Activation level" => "Batas suara",
+        "You talk when the green bar passes the marker." => "Kamu bicara saat bar hijau melewati penanda.",
+        "The bar shows your microphone's level." => "Bar menunjukkan level mikrofonmu.",
+        "Test microphone (hear yourself)" => "Tes mikrofon (dengar dirimu)",
+        "KEYS" => "TOMBOL",
+        "Change them in Mod Menu > Complex Voice Chat > Change keys." => "Ubah di Menu Mod > Complex Voice Chat > Ubah tombol.",
+        "MENU THEME" => "TEMA MENU",
+        "Opacity" => "Bening",
+        "Small" => "Kecil",
+        "Large" => "Besar",
+        "Animations" => "Animasi",
+        "MIC ICON COLOUR" => "WARNA IKON MIC",
+        "ON-SCREEN STATUS" => "STATUS DI LAYAR",
+        "Show it" => "Tampilkan",
+        "Icon only" => "Ikon saja",
+        "Icon + status" => "Ikon + status",
+        "Full" => "Lengkap",
+        "Bottom left" => "Kiri bawah",
+        "Bottom right" => "Kanan bawah",
+        "Top left" => "Kiri atas",
+        "Top right" => "Kanan atas",
+        "Size" => "Ukuran",
+        "CHAT" => "CHAT",
+        "Messages in chat (connected, mute...)" => "Pesan di chat (terhubung, bisu...)",
+        "CHOOSE A MICROPHONE" => "PILIH MIKROFON",
+        "CHOOSE SPEAKERS" => "PILIH SPEAKER",
+        "Default (Windows' choice)" => "Bawaan HP",
+        "No devices found." => "Perangkat tidak ditemukan.",
+        "Back" => "Kembali",
+        "JOINED" => "MASUK",
+        "JOIN" => "GABUNG",
+        "JOIN (password)" => "GABUNG (password)",
+        "Not on a voice chat server" => "Bukan server voice chat",
+        "Asking the server..." => "Menghubungi server...",
+        "Connecting..." => "Menyambung...",
+        "Connected" => "Terhubung",
+        "Connection lost" => "Koneksi putus",
+        "Voice chat off" => "Voice chat mati",
+        "Muted" => "Dibisukan",
+        "Ready" => "Siap",
+        "voice chat off" => "voice mati",
+        "not connected" => "tidak terhubung",
+        "Blue" => "Biru",
+        "Grey" => "Abu",
+        "Black" => "Hitam",
+        "White" => "Putih",
+        "Red" => "Merah",
+        "Rainbow" => "Pelangi",
+        _ => "",
+    };
+    if !exact.is_empty() {
+        return exact.to_owned();
+    }
+    let mut out = text.to_owned();
+    for (from, to) in [
+        ("PLAYERS (", "PEMAIN ("),
+        (" TALKING", " BICARA"),
+        ("GROUPS ON THIS SERVER (", "GRUP DI SERVER INI ("),
+        ("Members: ", "Anggota: "),
+        ("Hold ", "Tahan "),
+        ("Microphone: ", "Mikrofon: "),
+        ("Speakers: ", "Speaker: "),
+        (" / Esc closes", " / Esc menutup"),
+        (": Default", ": Bawaan"),
+        (" members", " anggota"),
+        (" member", " anggota"),
+        (" talking", " bicara"),
+        ("Talk: ", "Bicara: "),
+        ("Mute: ", "Bisu: "),
+        ("Voice off: ", "Voice mati: "),
+        ("Menu: ", "Menu: "),
+        (" has a password.", " pakai password."),
+        ("this group", "grup ini"),
+    ] {
+        out = out.replace(from, to);
+    }
+    if let Some(rest) = out.strip_prefix("in ") {
+        out = format!("di {rest}");
+    }
+    out.replace(" - in ", " - di ")
+}
+
 fn label(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, x: f32, y: f32, c: Rgba, shadow: bool) {
-    batch.text_styled(atlas, &Text::literal(text), x.floor(), y.floor(), color(c), shadow);
+    batch.text_styled(atlas, &Text::literal(&tr(text)), x.floor(), y.floor(), color(c), shadow);
 }
 
 fn small(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, x: f32, y: f32, c: Rgba) {
@@ -861,6 +1011,7 @@ fn small(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, x: f32, y: f32, c: 
 
 /// `text` cut to `width` pixels with "..." when it's longer.
 fn fit(atlas: &HudAtlas, text: &str, width: f32) -> String {
+    let text = &tr(text);
     if atlas.font.width(text) <= width {
         return text.to_owned();
     }
@@ -1167,14 +1318,14 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         let side = sidebar(s, &f);
 
         let open = if anim { ease_out(clock / 0.22) } else { 1.0 };
-        fill(batch, atlas, [0.0, 0.0, w, h], (4, 6, 12, (140.0 * open) as u8));
+        fill(batch, atlas, [0.0, 0.0, w, h], (4, 6, 12, (45.0 * open) as u8));
         let p = f.panel;
         let start_panel = batch.vertices.len();
         for k in 1..=3 {
             let g = k as f32 * 2.0;
             rounded(batch, atlas, [p[0] - g, p[1] - g + 3.0, p[2] + g * 2.0, p[3] + g * 2.0], (0, 0, 0, 24));
         }
-        let pa = prefs.opacity.clamp(0.5, 1.0);
+        let pa = prefs.opacity.clamp(0.25, 1.0);
         framed(batch, atlas, p, alpha(panel_c, pa), alpha(mix(EDGE, accent, 0.25), 1.0));
         // The accent line along the top, a shine sweeping across it.
         let bar = [p[0] + 2.0, p[1] + 1.0, p[2] - 4.0, 2.0];
@@ -1677,7 +1828,7 @@ mod tests {
     fn prefs_parse_and_clamp() {
         let mut p = Prefs::default();
         assert!(p.set("opacity", "0.1"));
-        assert_eq!(p.opacity, 0.5);
+        assert_eq!(p.opacity, 0.25);
         assert!(p.set("hud_corner", "3"));
         assert_eq!(p.hud_corner, 3);
         assert!(p.set("hud_corner", "9"));

@@ -4386,6 +4386,17 @@ impl Launcher {
         let Some(modal) = &mut self.catalog.project_modal else {
             return;
         };
+        if modal.bundled_id == Some("voicechat") {
+            // Credit for the setup, and the full description in the launcher's language.
+            modal.author = loc(
+                "Horizon Built-in  •  settings by Nyxraa",
+                "Horizon Built-in  •  setelan oleh Nyxraa",
+            );
+            modal.description = loc(
+                "Proximity voice chat for servers with Simple Voice Chat. Make and join groups (with a password if you like), pick your microphone and speakers, choose how you talk (hold a key or voice activation) and change how the menu and the on-screen status look. Press V to open the menu.",
+                "Voice chat jarak dekat untuk server dengan Simple Voice Chat. Buat dan masuk grup (boleh pakai password), pilih mikrofon dan speaker, atur cara bicara (tahan tombol atau suara otomatis), dan ubah tampilan menu serta status di layar. Tekan V untuk membuka menu.",
+            );
+        }
         self.targets.clear();
         self.list_targets.clear();
 
@@ -4435,6 +4446,13 @@ impl Launcher {
                 24.0,
                 my3_accent(),
             );
+        }
+
+        if modal.bundled_id == Some("voicechat") {
+            // A small round badge with the setup's author logo on the icon's corner.
+            let (bx, by, bs) = (mx + 18.0 + 52.0 - 24.0, my + 14.0 + 52.0 - 24.0, 28.0);
+            ui.rounded(bx - 2.0, by - 2.0, bs + 4.0, bs + 4.0, (bs + 4.0) * 0.5, my3_surface());
+            nyxraa_badge(ui, bx, by, bs);
         }
 
         let close_rect = [mx + mw - 60.0, my + 14.0, 44.0, 44.0];
@@ -9265,6 +9283,18 @@ fn luminyx_mark(ui: &mut Ui, x: f32, y: f32, width: f32) -> bool {
     });
     rgba.as_ref()
         .is_some_and(|rgba| ui.image("luminyx-mark", 96, 86, rgba, x, y, width, width * 86.0 / 96.0))
+}
+
+/// The round Nyxraa logo (a badge on the voice chat mod's icon); `false` when it could not be drawn.
+fn nyxraa_badge(ui: &mut Ui, x: f32, y: f32, size: f32) -> bool {
+    static BADGE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    let rgba = BADGE.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../../assets/nyxraa_badge.png"))
+            .ok()
+            .map(|picture| picture.to_rgba8().into_raw())
+    });
+    rgba.as_ref()
+        .is_some_and(|rgba| ui.image("nyxraa-badge", 96, 96, rgba, x, y, size, size))
 }
 
 /// Draws the LumiNyx icon; `false` when it could not be drawn.

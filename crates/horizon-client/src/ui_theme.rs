@@ -3849,36 +3849,30 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     // Crisp vector H mark centered symmetrically above the wordmark
     let mark_s = (size * 0.62).clamp(28.0, 52.0);
     let mark_cy = (top - mark_s * 0.72).max(mark_s * 0.6);
-    let bar_w = (mark_s * 0.14).max(3.0);
-    let bar_h = (mark_s * 0.56).max(10.0);
-    let off_x = mark_s * 0.18;
+    // The LN mark: an L and an N side by side, centred (the L in the text colour,
+    // the N in the accent colour, its diagonal a short staircase).
     let accent = active_theme().accent;
-    ui.rounded(
-        cx - off_x - bar_w * 0.5,
-        mark_cy - bar_h * 0.5,
-        bar_w,
-        bar_h,
-        bar_w * 0.5,
-        BOOT_TEXT,
-    );
-    ui.rounded(
-        cx + off_x - bar_w * 0.5,
-        mark_cy - bar_h * 0.5,
-        bar_w,
-        bar_h,
-        bar_w * 0.5,
-        accent,
-    );
-    ui.rounded(
-        cx - off_x,
-        mark_cy - bar_w * 0.45,
-        off_x * 2.0,
-        bar_w * 0.9,
-        bar_w * 0.45,
-        accent,
-    );
+    let bar_w = (mark_s * 0.14).max(3.0);
+    let mark_h = mark_s * 0.62;
+    let top_y = mark_cy - mark_h * 0.5;
+    let l_w = mark_s * 0.30;
+    let n_w = mark_s * 0.42;
+    let gap = mark_s * 0.12;
+    let left = cx - (l_w + gap + n_w) * 0.5;
+    ui.rounded(left, top_y, bar_w, mark_h, bar_w * 0.5, BOOT_TEXT);
+    ui.rounded(left, top_y + mark_h - bar_w, l_w, bar_w, bar_w * 0.5, BOOT_TEXT);
+    let nx = left + l_w + gap;
+    ui.rounded(nx, top_y, bar_w, mark_h, bar_w * 0.5, accent);
+    ui.rounded(nx + n_w - bar_w, top_y, bar_w, mark_h, bar_w * 0.5, accent);
+    let steps = 5;
+    for k in 0..steps {
+        let t = k as f32 / (steps - 1) as f32;
+        let sx = nx + bar_w * 0.5 + (n_w - bar_w * 2.0) * t;
+        let sy = top_y + (mark_h - bar_w) * t;
+        ui.rounded(sx, sy, bar_w, bar_w, bar_w * 0.5, accent);
+    }
 
-    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Horizon");
+    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "LumiNyx");
     let sub_y = top + size * 1.45 + small * 0.6;
     ui.text_centered(
         Face::Medium,
@@ -3886,7 +3880,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
         cx,
         sub_y,
         BOOT_LOG,
-        "Rust based minecraft client",
+        "Launcher Android",
     );
 
     // Symmetrical centered startup progress bar below the tagline

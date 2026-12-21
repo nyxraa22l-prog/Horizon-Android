@@ -32,15 +32,17 @@ pub(super) fn run(
     }
     let s = voicechat_engine::status();
     let key = m::key_text(&game.native_mod_key(m::ID, m::PUSH_TO_TALK[0], m::PUSH_TO_TALK[2]));
+    let id = horizon_client::ui_theme::i18n::indonesian();
+    let say = |en: &str, indonesian: &str| (if id { indonesian } else { en }).to_owned();
     let head: (String, u32) = match s.state {
         State::Off | State::Waiting => return,
-        State::Connecting => ("Connecting...".into(), m::YELLOW),
-        State::Lost => ("Connection lost".into(), m::RED),
-        State::Connected if s.disabled => ("Voice chat off".into(), m::GREY),
-        State::Connected if s.muted => ("Muted".into(), m::RED),
-        State::Connected if s.transmitting => ("Talking".into(), m::GREEN),
-        State::Connected if s.voice_activation => ("Ready".into(), m::WHITE),
-        State::Connected => (format!("Hold {key}"), m::WHITE),
+        State::Connecting => (say("Connecting...", "Menyambung..."), m::YELLOW),
+        State::Lost => (say("Connection lost", "Koneksi putus"), m::RED),
+        State::Connected if s.disabled => (say("Voice chat off", "Voice chat mati"), m::GREY),
+        State::Connected if s.muted => (say("Muted", "Dibisukan"), m::RED),
+        State::Connected if s.transmitting => (say("Talking", "Bicara"), m::GREEN),
+        State::Connected if s.voice_activation => (say("Ready", "Siap"), m::WHITE),
+        State::Connected => (if id { format!("Tahan {key}") } else { format!("Hold {key}") }, m::WHITE),
     };
     let scale = look.hud_scale.clamp(1.0, 3.0);
     const ICON: f32 = 16.0;

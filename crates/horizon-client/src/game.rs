@@ -17193,8 +17193,13 @@ impl Game<'_> {
                             touch.location.x as f32 / b.scale,
                             touch.location.y as f32 / b.scale,
                         ];
-                        if crate::platform::field_at(p) {
+                        if crate::platform::field_at(p) || self.voicechat_typing() {
                             self.android_show_keyboard();
+                        } else if self.screen == Screen::Options
+                            && horizon_client::options_ui::voicechat_menu::is_open()
+                            && crate::platform::active()
+                        {
+                            crate::platform::hide();
                         }
                     }
                 }

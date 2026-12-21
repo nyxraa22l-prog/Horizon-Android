@@ -1208,6 +1208,10 @@ impl Game<'_> {
         let _ = (events, id);
         Ok(false)
     }
+    /// A text box of the voice chat menu has focus (it keeps its own focus).
+    pub(super) fn voicechat_typing(&self) -> bool {
+        self.screen == Screen::Options && horizon_client::options_ui::voicechat_menu::typing()
+    }
     pub(super) fn android_show_keyboard(&mut self) {
         // The in-world keyboard button needs a real editor to receive text.
         if !self.pad_in_menu() {
@@ -1526,8 +1530,13 @@ impl Game<'_> {
                         },
                     );
                 }
-                if field || self.sign_edit.is_some() {
+                if field || self.sign_edit.is_some() || self.voicechat_typing() {
                     self.android_show_keyboard();
+                } else if self.screen == Screen::Options
+                    && horizon_client::options_ui::voicechat_menu::is_open()
+                    && crate::platform::active()
+                {
+                    crate::platform::hide();
                 }
             }
             Gesture::Scroll(y) if self.screen == Screen::Options => {

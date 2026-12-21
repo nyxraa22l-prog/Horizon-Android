@@ -7,6 +7,7 @@ pub(super) fn run(game: &mut crate::game::Game<'_>) {
     if !menu::is_open() {
         return;
     }
+    menu::set_indonesian(horizon_client::ui_theme::i18n::indonesian());
     if game.screen != crate::game::Screen::Options || !menu::shows(&game.ui.options) {
         menu::closed();
         voicechat_engine::set_testing(false);
