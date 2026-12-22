@@ -7,7 +7,7 @@
 set -euo pipefail
 
 MIXINS_GIT=https://github.com/horizon-rust/horizon-mixins
-MIXINS_REV=1e758beab4f00b7ab82183f5b4a7ec4f42599a98
+MIXINS_REV=4b21053b491513f3991272cca1898e39889de06c
 
 fail() { echo "native_build: $*" >&2; exit 1; }
 [ $# -ge 2 ] || fail "usage: native_apply.sh SOURCE BUNDLE..."
