@@ -81,3 +81,6 @@ cp "$work/stage_mods.json" "$work/stage/.horizon-mixins-stage.json"
 rsync -r --checksum --exclude /target/ --exclude "/$manifest" --exclude /crates/horizon-android/plan-stub.rs "$work/stage/" "$source/"
 python3 "$source/packaging/android/native_stage_bundles.py" --wire-api "$work" "$source"
 echo "native_apply: applied $(ls "$work/mods" | tr '\n' ' ')to $commit"
+echo "native_apply: check: native-crates=$(ls "$source/native-crates" 2>&1 | tr '\n' ' ')"
+echo "native_apply: check: members=$(grep -c 'native-crates' "$source/Cargo.toml" || true) client_dep=$(grep -c 'punchy' "$source/crates/horizon-client/Cargo.toml" || true) game_rs=$(grep -c 'punchy' "$source/crates/horizon-client/src/game.rs" || true) hooks_rs=$(grep -c 'punchy' "$source/crates/horizon-client/src/game/native_hooks.rs" || true)"
+git -C "$source" status --short | head -20 | sed 's/^/native_apply: changed: /'
