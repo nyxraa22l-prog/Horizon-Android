@@ -3701,15 +3701,115 @@ impl<'a> Ui<'a> {
     /// Renders a clean, modern, minimal animated Horizon intro screen centered on the
     /// procedural Horizon `H` logo with real initialization progress and smooth cross-dissolve.
     /// Centre and size of the mark on the opening screen, for the launcher to draw the logo.
+    /// Like [`Ui::image`], faded to `alpha` (0 to 1).
+    #[allow(clippy::too_many_arguments)]
+    fn image_faded(
+        &mut self,
+        key: &str,
+        w: u32,
+        h: u32,
+        rgba: &[u8],
+        rect: [f32; 4],
+        alpha: f32,
+    ) -> bool {
+        let atlas = self.atlas;
+        let Some(uv) = with_cache(atlas, |c| c.image(atlas, key, w, h, rgba)) else {
+            return false;
+        };
+        let (x0, y0, x1, y1) = (
+            self.px_x(rect[0]),
+            self.px_y(rect[1]),
+            self.px_x(rect[0] + rect[2]),
+            self.px_y(rect[1] + rect[3]),
+        );
+        let tint = color::with_alpha(u32::MAX, alpha);
+        self.emit_clipped_uv(x0, y0, x1, y1, uv.u0, uv.v0, uv.u1, uv.v1, tint);
+        true
+    }
+
+    /// The LumiNyx logo assembling itself, centred on `(cx, cy)`, `width` dp wide: the ring grows in,
+    /// the L slides in from the left and the N from the right, then the star pops in with a
+    /// flash. `t` is seconds since the start; `alpha` fades the whole logo. `false` if the
+    /// pictures could not be drawn.
+    pub fn draw_logo_anim(&mut self, cx: f32, cy: f32, width: f32, t: f32, alpha: f32) -> bool {
+        static LAYERS: std::sync::OnceLock<[Option<Vec<u8>>; 4]> = std::sync::OnceLock::new();
+        let layers = LAYERS.get_or_init(|| {
+            // 364x336 RGBA pictures (the `png` crate, as the voice chat icons do).
+            let load = |bytes: &[u8]| -> Option<Vec<u8>> {
+                let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+                decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+                let mut reader = decoder.read_info().ok()?;
+                let mut buf = vec![0; reader.output_buffer_size()?];
+                let info = reader.next_frame(&mut buf).ok()?;
+                if !matches!(info.color_type, png::ColorType::Rgba) || info.width != 364 || info.height != 336 {
+                    return None;
+                }
+                buf.truncate(info.buffer_size());
+                Some(buf)
+            };
+            [
+                load(include_bytes!("../assets/lnx_ring.png")),
+                load(include_bytes!("../assets/lnx_l.png")),
+                load(include_bytes!("../assets/lnx_n.png")),
+                load(include_bytes!("../assets/lnx_star.png")),
+            ]
+        });
+        let [Some(ring), Some(l), Some(n), Some(star)] = layers else {
+            return false;
+        };
+        let height = width * 336.0 / 364.0;
+        let (x0, y0) = (cx - width * 0.5, cy - height * 0.5);
+        let progress = |start: f32, duration: f32| ((t - start) / duration).clamp(0.0, 1.0);
+        let alpha = alpha.clamp(0.0, 1.0);
+        // A layer drawn scaled by `scale` around the point `(ox, oy)` (fractions of the logo),
+        // moved by `dx` dp.
+        let mut ok = true;
+        let mut layer = |ui: &mut Self, key: &str, rgba: &[u8], ox: f32, oy: f32, scale: f32, dx: f32, a: f32| {
+            if a <= 0.003 || scale <= 0.003 {
+                return;
+            }
+            let rect = [
+                x0 + ox * width * (1.0 - scale) + dx,
+                y0 + oy * height * (1.0 - scale),
+                width * scale,
+                height * scale,
+            ];
+            ok &= ui.image_faded(key, 364, 336, rgba, rect, a * alpha);
+        };
+        // The ring grows in from small, with a little overshoot.
+        let p = progress(0.1, 0.7);
+        layer(self, "lnx-ring", ring.as_slice(), 0.49, 0.5, 0.15 + 0.85 * motion::ease_out_back(p), 0.0, (p * 2.5).min(1.0));
+        // The L from the left, the N from the right.
+        let p = progress(0.45, 0.6);
+        layer(self, "lnx-l", l.as_slice(), 0.5, 0.5, 1.0, -0.26 * width * (1.0 - motion::ease_out_cubic(p)), (p * 3.0).min(1.0));
+        let p = progress(0.6, 0.6);
+        layer(self, "lnx-n", n.as_slice(), 0.5, 0.5, 1.0, 0.26 * width * (1.0 - motion::ease_out_cubic(p)), (p * 3.0).min(1.0));
+        // The star pops in last (and twinkles a little once it is there).
+        let p = progress(1.0, 0.55);
+        let twinkle = if p >= 1.0 { 1.0 + 0.07 * ((t - 1.55) * 5.0).sin() } else { 1.0 };
+        layer(self, "lnx-star", star.as_slice(), 0.829, 0.179, motion::ease_out_back(p).max(0.0) * twinkle, 0.0, (p * 3.0).min(1.0));
+        // The flash on the star.
+        if (1.15..1.95).contains(&t) {
+            let q = (t - 1.15) / 0.8;
+            let a = (1.0 - q) * (q * 5.0).min(1.0) * alpha;
+            let (sx, sy) = (x0 + 0.829 * width, y0 + 0.179 * height);
+            let len = width * (0.12 + 0.30 * q);
+            let c = color::with_alpha(u32::MAX, a);
+            self.rounded(sx - len * 0.5, sy - 1.0, len, 2.0, 1.0, c);
+            self.rounded(sx - 1.0, sy - len * 0.5, 2.0, len, 1.0, c);
+        }
+        ok
+    }
+
     pub fn intro_mark_layout(&self) -> (f32, f32, f32) {
         let cy = (self.h * 0.37).clamp(110.0, self.h - 150.0);
         (self.w * 0.5, cy, (self.h * 0.19).clamp(64.0, 88.0))
     }
 
-    pub fn draw_horizon_intro(&mut self, elapsed: f32, loading_progress: f32, status_text: &str) {
+    pub fn draw_horizon_intro(&mut self, elapsed: f32, loading_progress: f32, _status_text: &str) {
         let real_prog = loading_progress.clamp(0.0, 1.0);
-        let dissolve = if real_prog >= 0.999 && elapsed > 1.15 {
-            1.0 - motion::ease_out_cubic(((elapsed - 1.15) / 0.40).clamp(0.0, 1.0))
+        let dissolve = if real_prog >= 0.999 && elapsed > 2.4 {
+            1.0 - motion::ease_out_cubic(((elapsed - 2.4) / 0.45).clamp(0.0, 1.0))
         } else {
             1.0
         };
@@ -3727,13 +3827,13 @@ impl<'a> Ui<'a> {
         );
 
         let cx = w * 0.5;
-        let cy = (h * 0.37).clamp(110.0, h - 150.0);
-        let mark_size = (h * 0.19).clamp(64.0, 88.0);
-        // The LumiNyx mark itself is drawn by the launcher on top of this halo.
-        let halo_t = motion::ease_out_cubic((elapsed / 0.6).clamp(0.0, 1.0)) * dissolve;
+        let cy = h * 0.5;
+        let width = (h * 0.55).clamp(150.0, 300.0);
+        // A soft glow behind the logo, growing in.
+        let halo_t = motion::ease_out_cubic((elapsed / 0.9).clamp(0.0, 1.0)) * dissolve;
         let breathe = (elapsed * 2.4).sin() * 0.5 + 0.5;
         for (grow, alpha) in [(1.5, 0.05), (1.15, 0.08)] {
-            let size = mark_size * grow * (0.85 + 0.15 * halo_t) + breathe * 6.0;
+            let size = width * 0.8 * grow * (0.85 + 0.15 * halo_t) + breathe * 6.0;
             self.rounded(
                 cx - size * 0.5,
                 cy - size * 0.5,
@@ -3743,70 +3843,14 @@ impl<'a> Ui<'a> {
                 color::with_alpha(theme.accent, alpha * halo_t),
             );
         }
-
-        let title_t =
-            motion::ease_out_cubic(((elapsed - 0.18).max(0.0) / 0.42).clamp(0.0, 1.0)) * dissolve;
-        if title_t > 0.02 {
-            let slide = (1.0 - title_t) * 8.0;
-            let title_y = cy + mark_size * 0.68 + slide;
+        if !self.draw_logo_anim(cx, cy, width, elapsed, dissolve) {
             self.text_centered(
                 Face::SemiBold,
                 24.0,
                 cx,
-                title_y,
-                color::with_alpha(theme.text_primary, title_t),
+                cy,
+                color::with_alpha(theme.text_primary, dissolve),
                 "LumiNyx",
-            );
-            let sub_y = title_y + 32.0;
-            self.text_centered(
-                Face::Medium,
-                11.5,
-                cx,
-                sub_y,
-                color::with_alpha(theme.text_muted, title_t * 0.9),
-                "LAUNCHER  •  ANDROID",
-            );
-
-            // Real initialization progress indicator
-            let bar_w = (w * 0.34).clamp(180.0, 260.0);
-            let bar_h = 6.0;
-            let bar_x = cx - bar_w * 0.5;
-            let bar_y = sub_y + 28.0;
-            self.rounded(
-                bar_x,
-                bar_y,
-                bar_w,
-                bar_h,
-                3.0,
-                color::with_alpha(theme.surface_bright, title_t),
-            );
-            let fill_w = (bar_w * real_prog.max(0.05)).clamp(bar_h, bar_w);
-            self.rounded(
-                bar_x,
-                bar_y,
-                fill_w,
-                bar_h,
-                3.0,
-                color::with_alpha(theme.accent, title_t),
-            );
-
-            let msg = if status_text.trim().is_empty() {
-                if real_prog >= 0.999 {
-                    "Ready • Tap anywhere to continue".to_owned()
-                } else {
-                    format!("Initializing workspace... {:.0}%", real_prog * 100.0)
-                }
-            } else {
-                format!("{status_text} ({:.0}%)", real_prog * 100.0)
-            };
-            let fitted_msg = self.fit_text(Face::Regular, 11.0, &msg, (w - 48.0).max(120.0));
-            self.text_centered(
-                Face::Regular,
-                11.0,
-                cx,
-                bar_y + 12.0,
-                color::with_alpha(theme.text_muted, title_t * 0.88),
-                &fitted_msg,
             );
         }
     }
@@ -3837,8 +3881,58 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     draw_boot_log(atlas, batch, logs);
 }
 
-/// The wordmark with its tagline, crisp vector H mark, and progress bar, centred.
+/// Seconds since this boot screen started showing (it starts again when it has not been drawn
+/// for a moment).
+fn boot_anim_time() -> f32 {
+    static CLOCK: std::sync::Mutex<Option<(std::time::Instant, std::time::Instant)>> =
+        std::sync::Mutex::new(None);
+    let now = std::time::Instant::now();
+    let mut guard = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (start, last) = guard.get_or_insert((now, now));
+    if now.duration_since(*last).as_secs_f32() > 1.0 {
+        *start = now;
+    }
+    *last = now;
+    now.duration_since(*start).as_secs_f32()
+}
+
+/// The boot screen's centre: the LumiNyx logo assembling itself with a progress bar under it
+/// (the older drawn wordmark if the logo pictures cannot be drawn).
 fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+    let t = boot_anim_time();
+    let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
+    let width = (ui.h * 0.5).clamp(140.0, 260.0);
+    let (cx, cy) = (ui.w * 0.5, ui.h * 0.44);
+    if ui.draw_logo_anim(cx, cy, width, t, 1.0) {
+        let prog_w = (width * 0.5).clamp(80.0, 140.0);
+        let prog_y = cy + width * 336.0 / 364.0 * 0.5 + 22.0;
+        ui.rounded(
+            cx - prog_w * 0.5,
+            prog_y,
+            prog_w,
+            4.0,
+            2.0,
+            color::with_alpha(BOOT_LOG, 0.28),
+        );
+        let pulse_w = prog_w * 0.4;
+        let slide = 0.5 + 0.5 * (t * 3.0).sin();
+        ui.rounded(
+            cx - prog_w * 0.5 + (prog_w - pulse_w) * slide,
+            prog_y,
+            pulse_w,
+            4.0,
+            2.0,
+            active_theme().accent,
+        );
+        ui.finish();
+        return;
+    }
+    ui.finish();
+    wordmark_vector(atlas, batch);
+}
+
+/// The wordmark with its tagline, crisp vector H mark, and progress bar, centred.
+fn wordmark_vector(atlas: &HudAtlas, batch: &mut HudBatch) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 16.0).clamp(DISPLAY, 96.0);
     let small = (size * 0.25).clamp(MICRO, 18.0);

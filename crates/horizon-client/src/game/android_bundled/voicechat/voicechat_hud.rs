@@ -84,7 +84,7 @@ pub(super) fn run(
             + 2.0 * m::PAD;
         let h = (lines.len() as f32 * m::LINE - 1.0).max(ICON) + 2.0 * m::PAD;
         let (x, y) = corners.place(corner, w * scale, h * scale);
-        game.native_fill(batch, [x, y, w, h], m::PANEL);
+        // No dark panel behind it: just the icon and the words (the words have a shadow).
         draw(game, batch, &mic, [x + m::PAD, y + m::PAD], 1.0);
         let mut ty = y + m::PAD;
         for (k, (text, rgb, talker)) in lines.iter().enumerate() {

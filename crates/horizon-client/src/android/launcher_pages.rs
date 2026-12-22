@@ -308,6 +308,7 @@ pub(super) enum Action {
     Install(usize),
     OpenProject(usize),
     OpenBundledProject(&'static str),
+    LumiTab(bool),
     CloseProjectModal,
     SelectModalVersion(usize),
     InstallModalProject,
@@ -522,6 +523,9 @@ fn glass(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Option<
         );
     }
 }
+
+/// The built-in mods that live under the Mods page's "LumiNyx Mod setting" tab (set up by Nyxraa).
+const LUMI_MODS: [&str; 1] = ["voicechat"];
 
 pub(super) fn button(
     ui: &mut Ui,
@@ -1923,14 +1927,17 @@ impl Launcher {
                 );
             }
 
+            let lumi_tab = page == Page::Mods && self.catalog.lumi_tab;
             let bundled: Vec<_> = if page == Page::Mods {
                 let query = self.catalog.query.trim().to_lowercase();
                 horizon_client::mod_list::ANDROID_BUNDLED
                     .into_iter()
                     .filter(|(id, title, _)| {
-                        query.is_empty()
-                            || id.contains(&query)
-                            || title.to_lowercase().contains(&query)
+                        // The "LumiNyx Mod setting" tab has only its own mods; the other tab has the rest.
+                        LUMI_MODS.contains(id) == lumi_tab
+                            && (query.is_empty()
+                                || id.contains(&query)
+                                || title.to_lowercase().contains(&query))
                     })
                     .collect()
             } else {
@@ -1942,7 +1949,8 @@ impl Launcher {
                 .iter()
                 .enumerate()
                 .filter(|(_, p)| {
-                    !(page == Page::Mods
+                    !lumi_tab
+                        && !(page == Page::Mods
                         && p.source == crate::browser::SourceId::Horizon
                         && horizon_client::mod_list::ANDROID_BUNDLED
                             .iter()
@@ -1996,11 +2004,34 @@ impl Launcher {
             let card_h = 114.0;
             let row_h = card_h + card_gap;
             let row_count = (page_bundled.len() + page_catalog_rows.len()).div_ceil(cols);
-            let top = tool_y + tool_h + if has_status { 18.0 } else { 8.0 };
+            // The Mods page has two tabs under the search row.
+            let tabs_h = if page == Page::Mods { 42.0 } else { 0.0 };
+            let top = tool_y + tool_h + tabs_h + if has_status { 18.0 } else { 8.0 };
             let bottom = h - 2.0;
             let max_scroll = (row_count as f32 * row_h - (bottom - top)).max(0.0);
             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
             self.list_view = Some([top, bottom, max_scroll]);
+
+            if page == Page::Mods {
+                let tab_y = tool_y + tool_h + 6.0;
+                let tab_w = ((content_w - gap) * 0.5).clamp(90.0, 220.0);
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [content_x, tab_y, tab_w, 34.0],
+                    &loc("All mods", "Semua mod"),
+                    Action::LumiTab(false),
+                    !lumi_tab,
+                );
+                button(
+                    &mut ui,
+                    &mut self.targets,
+                    [content_x + tab_w + gap, tab_y, tab_w, 34.0],
+                    "LumiNyx Mod setting",
+                    Action::LumiTab(true),
+                    lumi_tab,
+                );
+            }
 
             let fallback_icon = page_icon(page);
             ui.set_clip(Some([
@@ -2693,7 +2724,7 @@ impl Launcher {
                 0.55
             };
             let loading_progress = (0.45f32 + session_prog).clamp(0.0, 1.0);
-            if loading_progress >= 0.999 && self.anim.intro_elapsed >= 1.55 {
+            if loading_progress >= 0.999 && self.anim.intro_elapsed >= 2.9 {
                 self.anim.intro_done = true;
             } else {
                 let intro_status = if self.session_worker.is_some() {
@@ -2704,15 +2735,6 @@ impl Launcher {
                     ""
                 };
                 ui.draw_horizon_intro(self.anim.intro_elapsed, loading_progress, intro_status);
-                // The LN logo grows in, then stays until the screen dissolves.
-                if !(loading_progress >= 0.999 && self.anim.intro_elapsed > 1.15) {
-                    let (mx, my, msize) = ui.intro_mark_layout();
-                    let grow = horizon_client::ui_theme::motion::ease_out_cubic(
-                        (self.anim.intro_elapsed / 0.55).clamp(0.0, 1.0),
-                    );
-                    let width = msize * 1.15 * (0.6 + 0.4 * grow);
-                    let _ = luminyx_mark(&mut ui, mx - width * 0.5, my - width * 0.448, width);
-                }
                 if loading_progress >= 0.999 {
                     self.targets.clear();
                     self.list_targets.clear();
@@ -6891,6 +6913,11 @@ impl Launcher {
                     self.catalog
                         .open_project_modal(&self.home, project, None, Some(index));
                 }
+            }
+            Some(Action::LumiTab(on)) => {
+                self.catalog.lumi_tab = on;
+                self.catalog.offset = 0;
+                self.catalog.scroll = 0.0;
             }
             Some(Action::OpenBundledProject(id)) => {
                 if let Some((_, title, desc)) = horizon_client::mod_list::ANDROID_BUNDLED

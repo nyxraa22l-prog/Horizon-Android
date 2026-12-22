@@ -51,7 +51,7 @@ pub struct Settings {
 const LOOK_KEYS: [&str; 9] = ["theme", "opacity", "size", "animations", "show_hud", "hud_style", "hud_corner", "hud_scale", "announce"];
 /// The look's saved settings are only kept while this matches what was saved with them; a new
 /// look (new defaults) bumps it, so an update over an old install shows the new look once.
-const LOOK_REV: &str = "2";
+const LOOK_REV: &str = "3";
 
 impl Settings {
     fn read(get: impl Fn(&str) -> Option<String>) -> Self {

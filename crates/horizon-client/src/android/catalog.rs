@@ -711,6 +711,8 @@ pub struct Catalog {
     pub sections: [bool; 3],
     pub pending_delete: Option<LocalItem>,
     pub installed_sub_tab: InstalledSubTab,
+    /// The Mods page shows the "LumiNyx Mod setting" tab (the mods set up by Nyxraa) instead of the catalog.
+    pub lumi_tab: bool,
     pub installed_filter: InstalledFilter,
     pub installed_sort: InstalledSort,
     pub installed_query: String,
@@ -778,6 +780,7 @@ impl Catalog {
             sections: [true, true, true],
             pending_delete: None,
             installed_sub_tab: InstalledSubTab::Library,
+            lumi_tab: false,
             installed_filter: InstalledFilter::All,
             installed_sort: InstalledSort::Name,
             installed_query: String::new(),

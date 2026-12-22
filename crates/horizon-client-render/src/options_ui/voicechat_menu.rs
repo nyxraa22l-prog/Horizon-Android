@@ -44,15 +44,15 @@ const FAINT: Rgba = (100, 107, 120, 255);
 const SHADOW: Rgba = (0, 0, 0, 90);
 
 /// The panel's height of header, sidebar width, a row, the gaps.
-const TOP: f32 = 30.0;
-const SIDE: f32 = 100.0;
-const ROW: f32 = 26.0;
-const GAP: f32 = 5.0;
+const TOP: f32 = 28.0;
+const SIDE: f32 = 92.0;
+const ROW: f32 = 20.0;
+const GAP: f32 = 4.0;
 const PAD: f32 = 8.0;
 /// A text box's height (big enough to tap).
-const FIELD_H: f32 = 24.0;
+const FIELD_H: f32 = 15.0;
 /// Small, normal and large panels (at most; smaller screens shrink them).
-const SIZES_PX: [(f32, f32); 3] = [(400.0, 236.0), (470.0, 276.0), (540.0, 320.0)];
+const SIZES_PX: [(f32, f32); 3] = [(360.0, 214.0), (430.0, 262.0), (510.0, 312.0)];
 
 pub const THEMES: [&str; 6] = ["blue", "grey", "black", "white", "red", "rainbow"];
 pub const SIZES: [&str; 3] = ["Small", "Normal", "Large"];
@@ -89,13 +89,13 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: "blue".into(),
-            opacity: 0.55,
+            opacity: 0.96,
             size: 1,
             animations: true,
             show_hud: true,
             hud_style: 1,
             hud_corner: 0,
-            hud_scale: 1.5,
+            hud_scale: 1.0,
             announce: true,
         }
     }
@@ -108,7 +108,7 @@ impl Prefs {
         let index = |n: usize| value.parse::<u8>().ok().filter(|v| (*v as usize) < n).unwrap_or(0);
         match key {
             "theme" if THEMES.contains(&value) => self.theme = value.to_owned(),
-            "opacity" => self.opacity = num(0.25, 1.0, 0.55),
+            "opacity" => self.opacity = num(0.5, 1.0, 0.96),
             "size" => self.size = index(SIZES.len()),
             "animations" => self.animations = flag(),
             "show_hud" => self.show_hud = flag(),
@@ -775,7 +775,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             let p = &v.prefs;
             col.heading("MENU THEME");
             col.row(26.0, THEMES.iter().map(|t| Kind::Theme { name: (*t).to_owned(), lit: p.theme == *t }).collect());
-            col.put(ROW, Kind::Slider { id: Slider::Opacity, label: "Opacity".into(), value: p.opacity, min: 0.25, max: 1.0, text: pct(p.opacity), meter: None });
+            col.put(ROW, Kind::Slider { id: Slider::Opacity, label: "Opacity".into(), value: p.opacity, min: 0.5, max: 1.0, text: pct(p.opacity), meter: None });
             col.row(ROW - 2.0, SIZES.iter().enumerate().map(|(k, n)| choice(*n, p.size as usize == k, set("size", k))).collect());
             col.put(ROW, Kind::Toggle { label: "Animations".into(), on: p.animations, act: set("animations", !p.animations) });
             col.heading("MIC ICON COLOUR");
@@ -1318,14 +1318,14 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         let side = sidebar(s, &f);
 
         let open = if anim { ease_out(clock / 0.22) } else { 1.0 };
-        fill(batch, atlas, [0.0, 0.0, w, h], (4, 6, 12, (45.0 * open) as u8));
+        fill(batch, atlas, [0.0, 0.0, w, h], (4, 6, 12, (140.0 * open) as u8));
         let p = f.panel;
         let start_panel = batch.vertices.len();
         for k in 1..=3 {
             let g = k as f32 * 2.0;
             rounded(batch, atlas, [p[0] - g, p[1] - g + 3.0, p[2] + g * 2.0, p[3] + g * 2.0], (0, 0, 0, 24));
         }
-        let pa = prefs.opacity.clamp(0.25, 1.0);
+        let pa = prefs.opacity.clamp(0.5, 1.0);
         framed(batch, atlas, p, alpha(panel_c, pa), alpha(mix(EDGE, accent, 0.25), 1.0));
         // The accent line along the top, a shine sweeping across it.
         let bar = [p[0] + 2.0, p[1] + 1.0, p[2] - 4.0, 2.0];
@@ -1828,7 +1828,7 @@ mod tests {
     fn prefs_parse_and_clamp() {
         let mut p = Prefs::default();
         assert!(p.set("opacity", "0.1"));
-        assert_eq!(p.opacity, 0.25);
+        assert_eq!(p.opacity, 0.5);
         assert!(p.set("hud_corner", "3"));
         assert_eq!(p.hud_corner, 3);
         assert!(p.set("hud_corner", "9"));
