@@ -115,6 +115,8 @@ def stage_bundles(work: pathlib.Path, commit: str, inputs: list[pathlib.Path]):
                 )
 
         injects = [inj for inj in doc.get("inject", []) if "trait_method" not in inj]
+        # horizon-mixins 0.6 bundles use [[injection]], [[module]] and [[crate]] instead of [[inject]].
+        injects += list(doc.get("injection", [])) + list(doc.get("module", [])) + list(doc.get("crate", []))
         copy_dir = work / "mods" / mid
         shutil.copytree(mixin_root, copy_dir, dirs_exist_ok=True)
         raw_toml = (copy_dir / "horizon-mixin.toml").read_text(encoding="utf-8")
