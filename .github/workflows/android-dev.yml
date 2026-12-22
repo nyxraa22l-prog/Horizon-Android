@@ -128,6 +128,7 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cache/horizon-native
             .local/ci-target
           key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle') }}-${{ github.sha }}
           restore-keys: |
@@ -136,6 +137,17 @@ jobs:
         run: |
           python3 tools/check_public_tree.py
           python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
+      # The native mods listed in native-mods/apply.txt are applied to this checkout (horizon-mixins), so the
+      # APK compiles them in. Before anything else is prepared in the checkout.
+      - name: Apply the native mods
+        run: |
+          bundles=()
+          for id in $(grep -v '^#' native-mods/apply.txt | tr -s ' ,\n' ' '); do
+            bundles+=("native-mods/$id/mixins/$id")
+          done
+          if [ "${#bundles[@]}" -gt 0 ]; then
+            bash packaging/android/native_apply.sh . "${bundles[@]}"
+          fi
       - name: Prepare private engine inputs from official downloads
         run: python3 tools/android_prepare.py --java-home "$JAVA_HOME"
       - name: Build optimized public dev APK

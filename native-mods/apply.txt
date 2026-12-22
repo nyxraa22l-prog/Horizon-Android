@@ -1,0 +1,3 @@
+# The native mods compiled into the LumiNyx dev APK (android-dev.yml), one id a line or several separated by spaces.
+# Each is a folder of this directory, as it came, unchanged.
+punchy
