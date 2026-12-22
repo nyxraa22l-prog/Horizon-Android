@@ -2003,6 +2003,35 @@ impl Game<'_> {
     /// `corners.place` (boxes stack away from their edge) and draw it with
     /// `native_fill` and `native_text`. Skip a corner `native_corner_shown`
     /// says is taken.
+    /// The sliders of mod `mod_id`'s settings page: push yours. This launcher's page doesn't draw them yet.
+    pub(super) fn native_settings_sliders(
+        &mut self,
+        mod_id: &str,
+        sliders: &mut Vec<horizon_client_render::mod_list::NativeSlider>,
+    ) {
+        let _ = (mod_id, sliders);
+    }
+    /// A slider of mod `mod_id`'s page moved to `value`; `finished` when the finger lifts.
+    pub(super) fn native_settings_slider(
+        &mut self,
+        mod_id: &str,
+        slider: usize,
+        value: f32,
+        finished: bool,
+    ) {
+        let _ = (mod_id, slider, value, finished);
+    }
+    /// A mod's own screen: this launcher has none yet, so none opens (false), and none is ever open.
+    pub(super) fn native_mod_screen_open(&mut self, mod_id: &str) -> bool {
+        let _ = mod_id;
+        false
+    }
+    pub(super) fn native_mod_screen_close(&mut self, mod_id: &str) {
+        let _ = mod_id;
+    }
+    pub(super) fn native_mod_screen(&self) -> Option<&str> {
+        None
+    }
     pub(super) fn native_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         super::android_bundled::native_hud(self, batch, corners);
         mod_api::dispatch_hud(self, mod_api::mods(), batch, corners);
@@ -10173,10 +10202,48 @@ impl Game<'_> {
     /// says, read at runtime. Only relative paths of plain names. API 20.
     pub(super) fn native_data(&self, path: &str) -> Option<Vec<u8>> {
         let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && !p.contains('\\');
-        if !path.starts_with("data/") || !path.split('/').all(plain) {
+        let known = |p: &str| p.starts_with("data/") || p.starts_with("assets/");
+        if !known(path) || !path.split('/').all(plain) {
             return None;
         }
         fs::read(self.options.resources.join(path)).ok()
+    }
+    /// Every file under the folder `prefix` of the game's resources (`assets/mymod/clips`), as its path from
+    /// the resources' root and its bytes, in path order. Nothing for a path that isn't plain names.
+    pub(super) fn native_data_tree(&self, prefix: &str) -> Vec<(String, Vec<u8>)> {
+        let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && !p.contains('\\');
+        let known = |p: &str| p.starts_with("data/") || p.starts_with("assets/");
+        if !known(prefix) || !prefix.split('/').all(plain) {
+            return Vec::new();
+        }
+        let root = self.options.resources.clone();
+        let mut out = Vec::new();
+        let mut stack: Vec<String> = Vec::new();
+        stack.push(prefix.to_owned());
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = fs::read_dir(root.join(&dir)) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let mut rel = dir.clone();
+                rel.push('/');
+                rel.push_str(&name);
+                match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => stack.push(rel),
+                    Ok(kind) if kind.is_file() && out.len() < 4096 => {
+                        if let Ok(bytes) = fs::read(entry.path()) {
+                            out.push((rel, bytes));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
     }
     /// The block at `pos` (`mymod:cable`; air where nothing is loaded).
     /// API 20.
