@@ -90,6 +90,19 @@ cp "$work/stage_mods.json" "$work/stage/.horizon-mixins-stage.json"
 rsync -r --checksum --exclude /target/ --exclude "/$manifest" --exclude /crates/horizon-android/plan-stub.rs "$work/stage/" "$source/"
 python3 "$source/packaging/android/native_stage_bundles.py" --wire-api "$work" "$source"
 echo "native_apply: applied $(ls "$work/mods" | tr '\n' ' ')to $commit"
-echo "native_apply: check: native-crates=$(ls "$source/native-crates" 2>&1 | tr '\n' ' ')"
-echo "native_apply: check: members=$(grep -c 'native-crates' "$source/Cargo.toml" || true) client_dep=$(grep -c 'punchy' "$source/crates/horizon-client/Cargo.toml" || true) game_rs=$(grep -c 'punchy' "$source/crates/horizon-client/src/game.rs" || true) hooks_rs=$(grep -c 'punchy' "$source/crates/horizon-client/src/game/native_hooks.rs" || true)"
-git -C "$source" status --short | head -20 | sed 's/^/native_apply: changed: /'
+# The game's code is compiled inside the horizon-android package (its lib.rs includes horizon-client's
+# sources), so a mod's crate must be one of its dependencies too, not only of horizon-client.
+python3 - "$source" <<'PY'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+client = (root / "crates/horizon-client/Cargo.toml").read_text(encoding="utf-8")
+android_path = root / "crates/horizon-android/Cargo.toml"
+android = android_path.read_text(encoding="utf-8")
+added = [l for l in client.splitlines() if "native-crates/" in l and l not in android]
+if added:
+    head = "[dependencies]\n"
+    assert android.count(head) == 1
+    android = android.replace(head, head + "\n".join(added) + "\n")
+    android_path.write_text(android, encoding="utf-8")
+print("native_apply: android dependencies added:", len(added))
+PY
