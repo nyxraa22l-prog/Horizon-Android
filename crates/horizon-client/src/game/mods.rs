@@ -298,8 +298,12 @@ pub(super) fn content_root(
             }
         }
     }
-    #[cfg(target_os = "android")]
-    for root in super::android_bundled::candidate_profile_roots() {
+    let profile_roots = if cfg!(target_os = "android") {
+        super::android_bundled::candidate_profile_roots()
+    } else {
+        Vec::new()
+    };
+    for root in profile_roots {
         for sub in [mod_list::DIR, "mods", mod_list::NATIVE_DIR] {
             for found in horizon_mods::find(&root.join(sub)) {
                 if !paths.contains(&found) {
