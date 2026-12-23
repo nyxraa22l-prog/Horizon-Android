@@ -205,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mods: [punchy, armorhud, customhud, eatinganimation, freelook, liteminer, all]
+        mods: [punchy, armorhud, customhud, freelook, liteminer, all]
     env:
       CARGO_BUILD_JOBS: '2'
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -224,7 +224,7 @@ jobs:
           MODS: ${{ matrix.mods }}
         run: |
           if [ "$MODS" = all ]; then
-            ids="punchy armorhud customhud eatinganimation freelook liteminer"
+            ids="punchy armorhud customhud freelook liteminer"
           else
             ids="$MODS"
           fi
