@@ -30,6 +30,15 @@ mkdir "$work/source"
 git -C "$source" archive --format=tar HEAD | tar -x -C "$work/source"
 find "$work/source" -type l -delete
 echo "$commit" > "$work/source/.horizon-revision"
+python3 - "$work/source/native-hooks.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path, encoding="utf-8"))
+for hook in doc.get("hooks", []):
+    hook.setdefault("version", 1)
+json.dump(doc, open(path, "w", encoding="utf-8"), indent=2)
+open(path, "a").write("\n")
+PY
 
 manifest=crates/horizon-android/Cargo.toml
 lib_line='path = "../horizon-client/src/android_lib.rs"'

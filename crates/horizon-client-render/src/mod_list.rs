@@ -113,6 +113,14 @@ pub struct Installed {
     pub native: Option<NativePage>,
 }
 
+/// A slider a native mod's settings page shows: its section, its label and its value (0 to 1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NativeSlider {
+    pub section: String,
+    pub label: String,
+    pub value: f32,
+}
+
 /// A native mod's settings page: its keys as Key Binds rows, then its
 /// buttons. The keys the player chooses are kept in `ModList::keys`.
 #[derive(Clone, Debug, Default, PartialEq)]

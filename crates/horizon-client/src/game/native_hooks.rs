@@ -10202,48 +10202,10 @@ impl Game<'_> {
     /// says, read at runtime. Only relative paths of plain names. API 20.
     pub(super) fn native_data(&self, path: &str) -> Option<Vec<u8>> {
         let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && !p.contains('\\');
-        let known = |p: &str| p.starts_with("data/") || p.starts_with("assets/");
-        if !known(path) || !path.split('/').all(plain) {
+        if !path.starts_with("data/") || !path.split('/').all(plain) {
             return None;
         }
         fs::read(self.options.resources.join(path)).ok()
-    }
-    /// Every file under the folder `prefix` of the game's resources (`assets/mymod/clips`), as its path from
-    /// the resources' root and its bytes, in path order. Nothing for a path that isn't plain names.
-    pub(super) fn native_data_tree(&self, prefix: &str) -> Vec<(String, Vec<u8>)> {
-        let plain = |p: &str| !p.is_empty() && p != "." && p != ".." && !p.contains('\\');
-        let known = |p: &str| p.starts_with("data/") || p.starts_with("assets/");
-        if !known(prefix) || !prefix.split('/').all(plain) {
-            return Vec::new();
-        }
-        let root = self.options.resources.clone();
-        let mut out = Vec::new();
-        let mut stack: Vec<String> = Vec::new();
-        stack.push(prefix.to_owned());
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = fs::read_dir(root.join(&dir)) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-                    continue;
-                };
-                let mut rel = dir.clone();
-                rel.push('/');
-                rel.push_str(&name);
-                match entry.file_type() {
-                    Ok(kind) if kind.is_dir() => stack.push(rel),
-                    Ok(kind) if kind.is_file() && out.len() < 4096 => {
-                        if let Ok(bytes) = fs::read(entry.path()) {
-                            out.push((rel, bytes));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
     }
     /// The block at `pos` (`mymod:cable`; air where nothing is loaded).
     /// API 20.

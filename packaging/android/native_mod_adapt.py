@@ -23,7 +23,10 @@ FOLDERS = ("crates/horizon-client-render/src/", "crates/horizon-client-core/src/
 OLD_FOLDER = "crates/horizon-client/src/"
 OLD_ROOT = OLD_FOLDER + "lib.rs"
 # What Horizon renamed since, and takes the same arguments.
-RENAMED = {"horizon_client::game::titles::Game<'_>::draw_titles": "horizon_client::game::titles::Game<'_>::draw_title"}
+RENAMED = {
+    "horizon_client::game::titles::Game<'_>::draw_titles": "horizon_client::game::titles::Game<'_>::draw_title",
+    "horizon_client::item_render::ItemRenderer::resolve_with_rule": "horizon_client::item_render::ItemRenderer::resolve",
+}
 MODULE = re.compile(r"^\s*(?:pub(?:\(crate\))? )?mod (\w+)\s*(?:;|\{)", re.M)
 # Calls with the arguments they took (a call, how many, what the new ones are).
 CALLS = (
