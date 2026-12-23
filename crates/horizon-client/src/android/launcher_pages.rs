@@ -339,6 +339,9 @@ pub(super) enum Action {
     DeleteAccount(usize),
     SelectOffline,
     WardrobeKind(bool),
+    WardrobeIntroTab,
+    WardrobeIntro(u8),
+    WardrobeIntroPreview,
     WardrobeSelect(usize),
     WardrobeImport,
     WardrobeCloud,
@@ -410,6 +413,9 @@ pub(super) enum Action {
     BgUpload,
     BgDefault,
     AccountCardClose,
+    StreakCard,
+    StreakKeep,
+    StreakRestore,
     AccountAdd,
     ToggleBatteryPerf,
     ToggleMaxFpsMode,
@@ -525,7 +531,7 @@ fn glass(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Option<
 }
 
 /// The built-in mods that live under the Mods page's "LumiNyx Mod setting" tab (set up by Nyxraa).
-const LUMI_MODS: [&str; 1] = ["voicechat"];
+const LUMI_MODS: [&str; 6] = ["voicechat", "punchy", "armorhud", "customhud", "freelook", "liteminer"];
 
 pub(super) fn button(
     ui: &mut Ui,
@@ -966,6 +972,22 @@ fn floating_pill(
         &fitted,
     );
     targets.push((rect, action));
+}
+
+/// A small flame built from rounded shapes.
+fn draw_flame(ui: &mut Ui, x: f32, y: f32, size: f32, tone: u32) {
+    let w = size * 0.62;
+    let left = x + (size - w) * 0.5;
+    ui.rounded(left, y + size * 0.14, w, size * 0.86, w * 0.5, tone);
+    ui.rounded(left + w * 0.28, y, w * 0.44, size * 0.5, w * 0.22, tone);
+    ui.rounded(
+        left + w * 0.25,
+        y + size * 0.5,
+        w * 0.5,
+        size * 0.46,
+        w * 0.25,
+        color::hex(0xFFE08A, 255),
+    );
 }
 
 /// Small round floating button with one icon.
@@ -2454,6 +2476,116 @@ impl Launcher {
                 Icon::Monitor,
                 Action::BgMenu,
             );
+            floating_pill(
+                &mut ui,
+                &mut self.targets,
+                [bx + 38.0, by, 74.0, 30.0],
+                "Discord",
+                Action::Discord,
+            );
+            // The daily flame: a chip at the bottom right; tap for the week and the restores.
+            if self.streak.refresh() {
+                self.streak.save();
+            }
+            let lost = self.streak.lost();
+            let chip = [w - 100.0, pill_y, 88.0, 30.0];
+            glass(&mut ui, chip[0], chip[1], chip[2], chip[3], 15.0, None);
+            draw_flame(&mut ui, chip[0] + 8.0, chip[1] + 5.0, 20.0, color::hex(0xFF8A3D, 255));
+            let day_text = format!("{} hari", self.streak.count);
+            ui.text(Face::Medium, 11.5, chip[0] + 32.0, chip[1] + 8.0, my3_text(), &day_text);
+            if lost.is_some() && self.streak.can_restore() {
+                ui.rounded(chip[0] + chip[2] - 10.0, chip[1] - 2.0, 10.0, 10.0, 5.0, color::hex(0xF05A5A, 255));
+            }
+            if self.streak.open {
+                // Tapping anywhere else closes the card; the card itself swallows its own taps.
+                self.targets.push(([0.0, 0.0, w, h], Action::StreakCard));
+                let card_w = 236.0;
+                let card_h = if lost.is_some() { 222.0 } else { 176.0 };
+                let cx = (w - card_w - 12.0).max(8.0);
+                let cy = (chip[1] - card_h - 6.0).max(8.0);
+                glass(&mut ui, cx, cy, card_w, card_h, 14.0, Some(my3_surface()));
+                self.targets.push(([cx, cy, card_w, card_h], Action::StreakKeep));
+                draw_flame(&mut ui, cx + 14.0, cy + 12.0, 34.0, color::hex(0xFF8A3D, 255));
+                let big = self.streak.count.to_string();
+                ui.text(Face::SemiBold, 26.0, cx + 56.0, cy + 8.0, my3_text(), &big);
+                ui.text(Face::Regular, 11.0, cx + 56.0, cy + 40.0, my3_muted(), "hari berturut-turut");
+                let best = format!("Terbaik {}", self.streak.best);
+                let best_w = ui.measure(Face::Regular, 10.5, &best);
+                ui.text(Face::Regular, 10.5, cx + card_w - 14.0 - best_w, cy + 14.0, my3_muted(), &best);
+                let (lit, today) = self.streak.week();
+                let col_w = (card_w - 28.0) / 7.0;
+                for (i, name) in ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].iter().enumerate() {
+                    let colx = cx + 14.0 + i as f32 * col_w;
+                    let name_w = ui.measure(Face::Regular, 10.0, name);
+                    ui.text(
+                        Face::Regular,
+                        10.0,
+                        colx + (col_w - name_w) * 0.5,
+                        cy + 68.0,
+                        if i == today { my3_text() } else { my3_muted() },
+                        name,
+                    );
+                    if lit[i] {
+                        draw_flame(&mut ui, colx + (col_w - 18.0) * 0.5, cy + 84.0, 18.0, color::hex(0xFF8A3D, 255));
+                    } else {
+                        ui.stroke_rounded(
+                            colx + (col_w - 14.0) * 0.5,
+                            cy + 87.0,
+                            14.0,
+                            14.0,
+                            7.0,
+                            1.5,
+                            color::with_alpha(my3_muted(), 0.6),
+                        );
+                    }
+                }
+                ui.rounded(cx + 14.0, cy + 112.0, card_w - 28.0, 1.0, 0.5, color::with_alpha(my3_muted(), 0.35));
+                let left = format!(
+                    "Pemulihan {}/{} bulan ini",
+                    self.streak.restores_left(),
+                    super::streak::RESTORES_PER_MONTH
+                );
+                ui.text(Face::Regular, 11.5, cx + 14.0, cy + 120.0, my3_muted(), &left);
+                if let Some((count, missed)) = lost {
+                    let note = ui.fit_text(
+                        Face::Regular,
+                        11.5,
+                        &format!("Api {count} hari padam ({missed} hari bolos)"),
+                        card_w - 28.0,
+                    );
+                    ui.text(Face::Regular, 11.5, cx + 14.0, cy + 142.0, my3_text(), &note);
+                    if self.streak.can_restore() {
+                        button(
+                            &mut ui,
+                            &mut self.targets,
+                            [cx + 14.0, cy + 168.0, card_w - 28.0, 36.0],
+                            &format!("Pulihkan api (pakai {missed})"),
+                            Action::StreakRestore,
+                            true,
+                        );
+                    } else {
+                        ui.text(
+                            Face::Regular,
+                            11.0,
+                            cx + 14.0,
+                            cy + 168.0,
+                            my3_muted(),
+                            "Jatah pemulihan bulan ini kurang.",
+                        );
+                    }
+                } else {
+                    ui.text(
+                        Face::Regular,
+                        11.5,
+                        cx + 14.0,
+                        cy + 142.0,
+                        my3_muted(),
+                        "Hadiah berikutnya: ???",
+                    );
+                }
+            } else {
+                self.targets.push((chip, Action::StreakCard));
+            }
         }
         if page == Page::Settings {
             floating_pill(
@@ -6930,12 +7062,24 @@ impl Launcher {
                         slug: (*id).to_owned(),
                         title: (*title).to_owned(),
                         summary: (*desc).to_owned(),
-                        author: "Horizon Built-in".into(),
+                        author: match *id {
+                            "punchy" => "Dev Punchy Man",
+                            "liteminer" => "Kaf",
+                            "armorhud" | "customhud" | "freelook" => "Starling Extras",
+                            _ => "Horizon Built-in",
+                        }
+                        .into(),
                         downloads: 0,
                         icon: None,
                         page: String::new(),
                         kind: crate::browser::Kind::Mod,
-                        license: "MIT / Apache-2.0".into(),
+                        license: match *id {
+                            "punchy" => "All rights reserved (Dev Punchy Man)",
+                            "liteminer" => "MIT",
+                            "armorhud" | "customhud" | "freelook" => "See the mod's source",
+                            _ => "MIT / Apache-2.0",
+                        }
+                        .into(),
                         game_versions: vec![crate::browser::GAME.into()],
                         loaders: vec!["horizon".into()],
                     };
@@ -7573,7 +7717,7 @@ impl Launcher {
                 .into();
             }
             Some(Action::Discord) => {
-                self.catalog.status = if crate::platform::open_url("https://discord.gg/CjyWBu2mC7")
+                self.catalog.status = if crate::platform::open_url("https://discord.gg/YUPg39CAs")
                 {
                     "Discord opened in browser."
                 } else {
@@ -7632,6 +7776,15 @@ impl Launcher {
                 self.anim.account_card_at = std::time::Instant::now();
                 self.anim.bg_menu = false;
                 self.login.refresh_status();
+            }
+            Some(Action::StreakCard) => {
+                self.streak.open = !self.streak.open;
+                self.anim.account_card = false;
+                self.anim.bg_menu = false;
+            }
+            Some(Action::StreakKeep) => {}
+            Some(Action::StreakRestore) => {
+                self.streak.restore();
             }
             Some(Action::AccountCardClose) => {
                 self.anim.account_card = false;
@@ -7785,6 +7938,16 @@ impl Launcher {
                 self.catalog.browse(&self.home);
             }
             Some(Action::Play) => self.action(events)?,
+            Some(Action::WardrobeIntroTab) => {
+                self.wardrobe.intro_tab = true;
+                self.catalog.scroll = 0.0;
+            }
+            Some(Action::WardrobeIntro(style)) => self.wardrobe.set_intro_style(style),
+            Some(Action::WardrobeIntroPreview) => {
+                self.wardrobe.restart_intro();
+                self.catalog.page = Page::Play;
+                self.catalog.scroll = 0.0;
+            }
             Some(Action::WardrobeKind(cape)) => {
                 self.wardrobe.set_tab(cape);
                 self.catalog.scroll = 0.0;

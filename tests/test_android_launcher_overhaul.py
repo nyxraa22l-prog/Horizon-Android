@@ -871,7 +871,7 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertIn("GEIST_MEDIUM", ui_theme_rs)
         self.assertIn("release_launcher_caches", ui_theme_rs)
         self.assertIn("LumiNyx Launcher", launcher_pages)
-        self.assertIn("https://discord.gg/CjyWBu2mC7", launcher_pages)
+        self.assertIn("https://discord.gg/YUPg39CAs", launcher_pages)
 
     def test_realtime_hmod_runtime_shader_fps_gles_mouse_and_button_shapes(self):
         # 1. native_hooks.rs must satisfy hook_points_stay_hookable (no #[cfg] or ! before #[cfg(test)])

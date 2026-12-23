@@ -9,6 +9,8 @@ mod gesture;
 mod login;
 #[path = "launcher_pages.rs"]
 mod pages;
+#[path = "streak.rs"]
+mod streak;
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use horizon_client::{
@@ -64,6 +66,7 @@ pub(super) struct Launcher {
     exit_confirmation: bool,
     login: login::Login,
     wardrobe: wardrobe::Wardrobe,
+    streak: streak::Streak,
     session_worker: Option<mpsc::Receiver<std::result::Result<PreparedAccount, String>>>,
     session_ready: bool,
     prepared_session: Option<PathBuf>,
@@ -236,8 +239,10 @@ impl Launcher {
         // the account pill must have the real face instantly, not after a page visit.
         let mut wardrobe = wardrobe::Wardrobe::new(&home);
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
+        let streak = streak::Streak::load(&home);
         Self {
             wardrobe,
+            streak,
             home,
             controller_edges: Default::default(),
             controller_repeat: None,

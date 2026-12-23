@@ -40,7 +40,7 @@ pub fn is_live_disabled(mod_id: &str) -> Option<bool> {
 }
 
 /// Fixed native modules compiled into Android APKs, all opt-in.
-pub const ANDROID_BUNDLED: [(&str, &str, &str); 5] = [
+pub const ANDROID_BUNDLED: [(&str, &str, &str); 10] = [
     (
         "zoom",
         "Zoom",
@@ -65,6 +65,31 @@ pub const ANDROID_BUNDLED: [(&str, &str, &str); 5] = [
         "voicechat",
         "Complex Voice Chat",
         "Proximity voice chat for servers with Simple Voice Chat; V opens the menu",
+    ),
+    (
+        "punchy",
+        "Punchy",
+        "Smoother, richer hand and item animations for attacking, mining, eating and more",
+    ),
+    (
+        "armorhud",
+        "Armor HUD",
+        "Shows equipped armor and its durability beside the hotbar",
+    ),
+    (
+        "customhud",
+        "Custom HUD",
+        "Build your own HUD: place and style the info you want on screen",
+    ),
+    (
+        "freelook",
+        "Freelook",
+        "Look around your character without turning where you walk",
+    ),
+    (
+        "liteminer",
+        "LiteMiner",
+        "Mine a whole vein or tree at once",
     ),
 ];
 

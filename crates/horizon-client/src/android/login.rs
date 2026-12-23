@@ -1,7 +1,7 @@
 //! Native account panel; authentication is shared with the desktop launcher.
 use super::pages::{Action, button};
 use crate::account::{self, Account, Accounts, Secrets, SignIn, SignInState};
-use horizon_client::ui_theme::{Face, Icon, Ui, color};
+use horizon_client::ui_theme::{Face, GradientDirection, Icon, Ui, color};
 
 fn login_surface() -> u32 {
     horizon_client::ui_theme::active_theme().surface
@@ -308,8 +308,8 @@ impl Login {
         } else {
             login_border()
         };
-        ui.rounded(x, y, w, h, 8.0, fill);
-        ui.stroke_rounded(x, y, w, h, 8.0, 2.0, border_col);
+        ui.rounded(x, y, w, h, 12.0, fill);
+        ui.stroke_rounded(x, y, w, h, 12.0, 1.5, border_col);
         let avatar = (h - 12.0).clamp(32.0, 40.0);
         ui.avatar_head_2d(x + 10.0, y + (h - avatar) * 0.5, avatar, name);
         let tx = x + avatar + 22.0;
@@ -345,6 +345,72 @@ impl Login {
         targets.push(([x, y, w, h], action));
     }
 
+    /// The left panel shared by every account dialog: the face, the name, a status chip.
+    fn profile_panel(
+        &self,
+        ui: &mut Ui,
+        rect: [f32; 4],
+        name: &str,
+        chip: &str,
+        online: bool,
+        status: &str,
+    ) {
+        let [x, y, w, h] = rect;
+        ui.rounded(x, y, w, h, 16.0, login_surface());
+        ui.stroke_rounded(x, y, w, h, 16.0, 1.5, color::with_alpha(login_accent(), 0.55));
+        let halo = (h * 0.36).clamp(70.0, 150.0).min(w - 30.0);
+        let hx = x + (w - halo) * 0.5;
+        let hy = y + 16.0;
+        ui.rounded(hx, hy, halo, halo, halo * 0.5, color::with_alpha(login_accent(), 0.16));
+        let avatar = halo * 0.62;
+        ui.avatar_head_2d(
+            hx + (halo - avatar) * 0.5,
+            hy + (halo - avatar) * 0.5,
+            avatar,
+            name,
+        );
+        let name_y = hy + halo + 10.0;
+        let fitted = ui.fit_text(Face::SemiBold, 17.0, name, w - 24.0);
+        ui.centered_fit(
+            Face::SemiBold,
+            17.0,
+            [x + 12.0, name_y, w - 24.0, 24.0],
+            login_text(),
+            &fitted,
+        );
+        let tone = if online { login_accent() } else { login_muted() };
+        let chip_fit = ui.fit_text(Face::Medium, 11.5, chip, w - 56.0);
+        let chip_w = (ui.measure(Face::Medium, 11.5, &chip_fit) + 36.0).min(w - 16.0);
+        let chip_x = x + (w - chip_w) * 0.5;
+        let chip_y = name_y + 30.0;
+        ui.rounded(chip_x, chip_y, chip_w, 24.0, 12.0, color::with_alpha(tone, 0.18));
+        ui.rounded(chip_x + 11.0, chip_y + 9.0, 6.0, 6.0, 3.0, tone);
+        ui.centered_fit(
+            Face::Medium,
+            11.5,
+            [chip_x + 16.0, chip_y, chip_w - 16.0, 24.0],
+            tone,
+            &chip_fit,
+        );
+        let status_fit = ui.fit_text(Face::Regular, 11.5, status, w - 20.0);
+        ui.centered_fit(
+            Face::Regular,
+            11.5,
+            [x + 10.0, chip_y + 30.0, w - 20.0, 18.0],
+            login_muted(),
+            &status_fit,
+        );
+        if h >= 300.0 {
+            ui.centered_fit(
+                Face::Medium,
+                10.5,
+                [x + 8.0, y + h - 28.0, w - 16.0, 16.0],
+                login_muted(),
+                "LUMINYX LAUNCHER",
+            );
+        }
+    }
+
     pub fn draw(
         &self,
         ui: &mut Ui,
@@ -356,8 +422,8 @@ impl Login {
         targets.clear();
         let modal_t = modal_anim.clamp(0.2, 1.0);
         let scale_in = 0.95 + 0.05 * modal_t;
-        let w = (ui.w - 24.0).min(620.0) * scale_in;
-        let h = (ui.h - 20.0).min(600.0) * scale_in;
+        let w = (ui.w - 24.0).min(860.0) * scale_in;
+        let h = (ui.h - 20.0).min(560.0) * scale_in;
         let x = (ui.w - w) * 0.5;
         let mut y = (ui.h - h) * 0.5 + (1.0 - modal_t) * 14.0;
         if editing.is_some()
@@ -381,12 +447,35 @@ impl Login {
             y + 8.0,
             w,
             h,
-            10.0,
+            18.0,
             color::hex(0x000000, (110.0 * modal_t) as u8),
         );
-        ui.rounded(x, y, w, h, 10.0, theme.bg_solid);
-        ui.stroke_rounded(x, y, w, h, 10.0, 2.0, login_border_strong());
+        ui.rounded(x, y, w, h, 18.0, theme.bg_solid);
+        ui.stroke_rounded(x, y, w, h, 18.0, 2.0, color::with_alpha(login_accent(), 0.8));
+        ui.fill_gradient(
+            x + 24.0,
+            y + 1.0,
+            w - 48.0,
+            2.0,
+            GradientDirection::Horizontal,
+            color::hex(0x8B7CFF, 255),
+            color::hex(0x2DD4E8, 255),
+            None,
+            16,
+        );
 
+        let wide = w >= 520.0;
+        let pad = 14.0;
+        let lw = if wide { (w * 0.30).clamp(170.0, 250.0) } else { 0.0 };
+        let rx0 = if wide { x + pad + lw + 16.0 } else { x + 20.0 };
+        let rend = x + w - 20.0;
+        let cw = (rend - rx0).max(160.0);
+
+        let offline_label = if offline_name.trim().is_empty() {
+            "Offline player"
+        } else {
+            offline_name
+        };
         let (title, subtitle): (&str, String) = if self.providers {
             ("Accounts", "Choose how you want to play".into())
         } else if self.choosing {
@@ -425,104 +514,142 @@ impl Login {
             };
             ("Microsoft account", line)
         };
+
+        // The left profile panel.
+        if wide {
+            let panel = [x + pad, y + pad, lw, h - 2.0 * pad];
+            if self.providers || self.choosing {
+                let name = self
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| offline_label.to_owned());
+                let chip = if self.profile.is_some() {
+                    self.provider_name().to_owned()
+                } else {
+                    "Offline".to_owned()
+                };
+                let ok = self.profile.is_none() || self.signed_in;
+                let status = if ok { "Sedang dipakai" } else { "Perlu masuk lagi" };
+                self.profile_panel(ui, panel, &name, &chip, ok, status);
+            } else if self.ely {
+                let name = if self.username.trim().is_empty() {
+                    "Akun Ely.by".to_owned()
+                } else {
+                    self.username.clone()
+                };
+                let status = if self.pending() {
+                    "Sedang masuk..."
+                } else {
+                    "Belum masuk"
+                };
+                self.profile_panel(ui, panel, &name, "Ely.by", false, status);
+            } else if self.offline {
+                self.profile_panel(
+                    ui,
+                    panel,
+                    offline_label,
+                    "Offline",
+                    true,
+                    "Hanya lokal",
+                );
+            } else {
+                let name = self
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| offline_label.to_owned());
+                let chip = if self.signed_in {
+                    "Microsoft · Tersambung"
+                } else {
+                    "Microsoft · Belum tersambung"
+                };
+                let status = self.status(offline_name);
+                self.profile_panel(ui, panel, &name, chip, self.signed_in, &status);
+            }
+        }
+
+        // Header: back, title, close.
         if !self.providers {
-            let back = [x + 16.0, y + 14.0, 44.0, 44.0];
-            ui.rounded(
-                back[0],
-                back[1],
-                back[2],
-                back[3],
-                8.0,
-                login_surface_high(),
-            );
-            ui.stroke_rounded(
-                back[0],
-                back[1],
-                back[2],
-                back[3],
-                8.0,
-                2.0,
-                login_border(),
-            );
+            let back = [rx0, y + 16.0, 40.0, 40.0];
+            ui.rounded(back[0], back[1], back[2], back[3], 12.0, login_surface_high());
+            ui.stroke_rounded(back[0], back[1], back[2], back[3], 12.0, 1.5, login_border());
             ui.icon(
                 Icon::ArrowLeft,
-                back[0] + 13.0,
-                back[1] + 13.0,
+                back[0] + 11.0,
+                back[1] + 11.0,
                 18.0,
                 login_text(),
             );
             targets.push((back, Action::Account));
         }
-        let close = [x + w - 60.0, y + 14.0, 44.0, 44.0];
-        ui.rounded(
-            close[0],
-            close[1],
-            close[2],
-            close[3],
-            8.0,
-            login_surface_high(),
-        );
-        ui.stroke_rounded(
-            close[0],
-            close[1],
-            close[2],
-            close[3],
-            8.0,
-            2.0,
-            login_border(),
-        );
+        let close = [rend - 40.0, y + 16.0, 40.0, 40.0];
+        ui.rounded(close[0], close[1], close[2], close[3], 12.0, login_surface_high());
+        ui.stroke_rounded(close[0], close[1], close[2], close[3], 12.0, 1.5, login_border());
         ui.icon(
             Icon::Close,
-            close[0] + 13.0,
-            close[1] + 13.0,
+            close[0] + 11.0,
+            close[1] + 11.0,
             18.0,
             login_text(),
         );
         targets.push((close, Action::CloseLogin));
-        let text_x = if self.providers { x + 20.0 } else { x + 70.0 };
-        let title_max_w = (x + w - 72.0 - text_x).max(70.0);
-        let fitted_title = ui.fit_text(Face::SemiBold, 20.0, title, title_max_w);
-        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), &fitted_title);
+        let text_x = if self.providers { rx0 } else { rx0 + 52.0 };
+        let title_max_w = (rend - 50.0 - text_x).max(70.0);
+        let fitted_title = ui.fit_text(Face::SemiBold, 21.0, title, title_max_w);
+        ui.text(Face::SemiBold, 21.0, text_x, y + 14.0, login_text(), &fitted_title);
         let fitted = ui.fit_text(Face::Regular, 12.5, &subtitle, title_max_w);
-        ui.text(
-            Face::Regular,
-            12.5,
-            text_x,
-            y + 42.0,
-            login_muted(),
-            &fitted,
+        ui.text(Face::Regular, 12.5, text_x, y + 41.0, login_muted(), &fitted);
+        ui.fill_gradient(
+            rx0,
+            y + 66.0,
+            cw,
+            2.0,
+            GradientDirection::Horizontal,
+            color::with_alpha(color::hex(0x8B7CFF, 255), 0.75),
+            color::with_alpha(color::hex(0x2DD4E8, 255), 0.75),
+            None,
+            16,
         );
-        ui.rounded(x + 20.0, y + 70.0, w - 40.0, 2.0, 1.0, login_border());
 
-        let content_y = y + 84.0;
-        let footer_h = 44.0;
-        let footer_y = y + h - footer_h - 14.0;
+        let content_y = y + 80.0;
+        let footer_h = 46.0;
+        let footer_y = y + h - footer_h - 16.0;
         let content_h = (footer_y - 10.0 - content_y).max(60.0);
         let gap = 8.0;
         let field_h = ((content_h - 58.0) / 3.0 - gap).clamp(46.0, 54.0);
 
         if self.providers {
-            let gap = 12.0;
-            let cw = ((w - 40.0 - gap) * 0.5).max(120.0);
-            let ch = ((content_h - gap) * 0.5).clamp(88.0, 108.0);
+            let gap = 10.0;
+            let rh = ((content_h - 3.0 * gap) / 4.0).clamp(46.0, 68.0);
+            let on_ms = self.profile.is_some() && self.provider_name() == "Microsoft";
+            let on_ely = self.profile.is_some() && self.provider_name() == "Ely.by";
+            let on_off = self.profile.is_none();
             let emerald = login_accent();
             let diamond = login_diamond();
             let slate = login_muted();
-            for (i, (label, note, action, mark, badge_col)) in [
+            for (i, (label, note, action, mark, badge_col, active)) in [
                 (
                     "Microsoft",
                     "Xbox & Minecraft",
                     Action::MicrosoftAccount,
                     "M",
                     emerald,
+                    on_ms,
                 ),
-                ("Ely.by", "Alternative auth & 2FA", Action::ElySignIn, "E", diamond),
+                (
+                    "Ely.by",
+                    "Alternative auth & 2FA",
+                    Action::ElySignIn,
+                    "E",
+                    diamond,
+                    on_ely,
+                ),
                 (
                     "Offline",
                     "Local & LAN play",
                     Action::OfflineAccount,
                     "O",
                     slate,
+                    on_off,
                 ),
                 (
                     "Saved accounts",
@@ -530,77 +657,107 @@ impl Login {
                     Action::SavedAccounts,
                     "S",
                     emerald,
+                    false,
                 ),
             ]
             .into_iter()
             .enumerate()
             {
-                let cx = x + 20.0 + (i % 2) as f32 * (cw + gap);
-                let cy = content_y + (i / 2) as f32 * (ch + gap);
-                ui.rounded(cx, cy, cw, ch, 8.0, login_surface());
+                let cy = content_y + i as f32 * (rh + gap);
+                ui.rounded(rx0, cy, cw, rh, 12.0, login_surface());
                 ui.stroke_rounded(
-                    cx,
+                    rx0,
                     cy,
                     cw,
-                    ch,
-                    8.0,
-                    2.0,
-                    if i < 2 {
-                        color::with_alpha(badge_col, 0.55)
+                    rh,
+                    12.0,
+                    1.5,
+                    if active {
+                        login_accent()
                     } else {
                         login_border()
                     },
                 );
+                let badge = (rh - 20.0).clamp(30.0, 42.0);
+                let by = cy + (rh - badge) * 0.5;
                 ui.rounded(
-                    cx + 14.0,
-                    cy + 12.0,
-                    34.0,
-                    34.0,
-                    6.0,
+                    rx0 + 12.0,
+                    by,
+                    badge,
+                    badge,
+                    10.0,
                     color::with_alpha(badge_col, 0.18),
                 );
                 ui.stroke_rounded(
-                    cx + 14.0,
-                    cy + 12.0,
-                    34.0,
-                    34.0,
-                    6.0,
-                    2.0,
+                    rx0 + 12.0,
+                    by,
+                    badge,
+                    badge,
+                    10.0,
+                    1.5,
                     color::with_alpha(badge_col, 0.65),
                 );
                 let mw = ui.measure(Face::SemiBold, 16.0, mark);
                 ui.text(
                     Face::SemiBold,
                     16.0,
-                    cx + 14.0 + (34.0 - mw) * 0.5,
-                    cy + 20.0,
+                    rx0 + 12.0 + (badge - mw) * 0.5,
+                    by + (badge - 20.0) * 0.5,
                     badge_col,
                     mark,
                 );
-                let label_fit = ui.fit_text(Face::SemiBold, 15.0, label, cw - 28.0);
+                let tx = rx0 + 12.0 + badge + 14.0;
+                let text_w = (cw - (tx - rx0) - 44.0).max(60.0);
+                let label_fit = ui.fit_text(Face::SemiBold, 15.0, label, text_w);
                 ui.text(
                     Face::SemiBold,
                     15.0,
-                    cx + 14.0,
-                    cy + 52.0,
+                    tx,
+                    cy + rh * 0.5 - 19.0,
                     login_text(),
                     &label_fit,
                 );
-                let note = ui.fit_text(Face::Regular, 12.0, note, cw - 28.0);
+                let note_fit = ui.fit_text(Face::Regular, 12.0, note, text_w);
                 ui.text(
                     Face::Regular,
                     12.0,
-                    cx + 14.0,
-                    cy + 71.0,
+                    tx,
+                    cy + rh * 0.5 + 2.0,
                     login_muted(),
-                    &note,
+                    &note_fit,
                 );
-                targets.push(([cx, cy, cw, ch], action));
+                if active {
+                    let chip_w = 56.0;
+                    let chip_x = rx0 + cw - 44.0 - chip_w;
+                    ui.rounded(
+                        chip_x,
+                        cy + (rh - 22.0) * 0.5,
+                        chip_w,
+                        22.0,
+                        11.0,
+                        color::with_alpha(login_accent(), 0.2),
+                    );
+                    ui.centered_fit(
+                        Face::Medium,
+                        11.0,
+                        [chip_x, cy + (rh - 22.0) * 0.5, chip_w, 22.0],
+                        login_accent(),
+                        "Aktif",
+                    );
+                }
+                ui.icon(
+                    Icon::ArrowRight,
+                    rx0 + cw - 34.0,
+                    cy + (rh - 18.0) * 0.5,
+                    18.0,
+                    login_muted(),
+                );
+                targets.push(([rx0, cy, cw, rh], action));
             }
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y, w - 40.0, footer_h],
+                [rx0, footer_y, cw, footer_h],
                 "Close",
                 Action::CloseLogin,
                 false,
@@ -614,66 +771,10 @@ impl Login {
             let row_h = ((content_h - (max_rows.saturating_sub(1)) as f32 * row_gap) / max_rows as f32)
                 .clamp(46.0, 58.0);
             let offline_current = self.profile.is_none();
-            let offline_label = if offline_name.trim().is_empty() {
-                "Offline player"
-            } else {
-                offline_name
-            };
-            // Left: the active account as a card; right: the saved accounts.
-            let lw = if w >= 440.0 { (w * 0.32).clamp(150.0, 200.0) } else { 0.0 };
-            let rx = x + 20.0 + if lw > 0.0 { lw + 12.0 } else { 0.0 };
-            let rw = x + w - 20.0 - rx;
-            if lw > 0.0 {
-                let active_name = self
-                    .profile
-                    .clone()
-                    .unwrap_or_else(|| offline_label.to_owned());
-                let provider = if self.profile.is_some() {
-                    self.provider_name().to_owned()
-                } else {
-                    "Offline".to_owned()
-                };
-                ui.rounded(x + 20.0, content_y, lw, content_h, 12.0, login_surface());
-                ui.stroke_rounded(x + 20.0, content_y, lw, content_h, 12.0, 1.5, login_accent());
-                let avatar = (lw - 70.0).clamp(48.0, 72.0);
-                let ax = x + 20.0 + (lw - avatar) * 0.5;
-                ui.avatar_head_2d(ax, content_y + 14.0, avatar, &active_name);
-                let name = ui.fit_text(Face::SemiBold, 15.0, &active_name, lw - 20.0);
-                ui.centered_fit(
-                    Face::SemiBold,
-                    15.0,
-                    [x + 30.0, content_y + avatar + 22.0, lw - 20.0, 22.0],
-                    login_text(),
-                    &name,
-                );
-                let chip_w = (ui.measure(Face::Medium, 11.0, &provider) + 20.0).min(lw - 20.0);
-                let chip_x = x + 20.0 + (lw - chip_w) * 0.5;
-                let chip_y = content_y + avatar + 50.0;
-                ui.rounded(chip_x, chip_y, chip_w, 20.0, 10.0, login_accent());
-                ui.centered_fit(
-                    Face::Medium,
-                    11.0,
-                    [chip_x, chip_y, chip_w, 20.0],
-                    login_surface(),
-                    &provider,
-                );
-                let status = if self.profile.is_none() || self.signed_in {
-                    "Sedang dipakai"
-                } else {
-                    "Perlu masuk lagi"
-                };
-                ui.centered_fit(
-                    Face::Regular,
-                    11.5,
-                    [x + 30.0, chip_y + 26.0, lw - 20.0, 18.0],
-                    login_muted(),
-                    status,
-                );
-            }
             self.account_row(
                 ui,
                 targets,
-                [rx, content_y, rw, row_h],
+                [rx0, content_y, cw, row_h],
                 offline_label,
                 "Offline profile",
                 offline_current,
@@ -697,22 +798,22 @@ impl Login {
                 self.account_row(
                     ui,
                     targets,
-                    [rx, cy, (rw - 48.0).max(80.0), row_h],
+                    [rx0, cy, (cw - 48.0).max(80.0), row_h],
                     &account.name,
                     detail,
                     current,
                     Action::SelectAccount(index),
                 );
                 // Trash button to forget this saved account.
-                let trash = [rx + rw - 40.0, cy, 40.0, row_h];
-                ui.rounded(trash[0], trash[1], trash[2], trash[3], 8.0, login_surface());
+                let trash = [rx0 + cw - 40.0, cy, 40.0, row_h];
+                ui.rounded(trash[0], trash[1], trash[2], trash[3], 12.0, login_surface());
                 ui.stroke_rounded(
                     trash[0],
                     trash[1],
                     trash[2],
                     trash[3],
-                    8.0,
-                    2.0,
+                    12.0,
+                    1.5,
                     horizon_client::ui_theme::active_theme().danger,
                 );
                 ui.icon(
@@ -728,7 +829,7 @@ impl Login {
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y, nav, footer_h],
+                [rx0, footer_y, nav, footer_h],
                 "<",
                 Action::SavedPage(false),
                 false,
@@ -736,13 +837,13 @@ impl Login {
             button(
                 ui,
                 targets,
-                [x + 20.0 + nav + 8.0, footer_y, nav, footer_h],
+                [rx0 + nav + 8.0, footer_y, nav, footer_h],
                 ">",
                 Action::SavedPage(true),
                 false,
             );
-            let after = x + 20.0 + 2.0 * (nav + 8.0) + 6.0;
-            let rest = (x + w - 20.0 - after).max(120.0);
+            let after = rx0 + 2.0 * (nav + 8.0) + 6.0;
+            let rest = (rend - after).max(120.0);
             let add_w = (rest - 8.0) * 0.55;
             button(
                 ui,
@@ -781,7 +882,7 @@ impl Login {
                 ),
                 (
                     "ely_otp",
-                    "Two-factor code",
+                    "Two-factor code (optional)",
                     self.otp.as_str(),
                     true,
                     "Optional",
@@ -797,23 +898,14 @@ impl Login {
                     value.to_owned()
                 };
                 let focused = editing == Some(name);
-                ui.text_field(
-                    x + 20.0,
-                    fy,
-                    w - 40.0,
-                    field_h,
-                    label,
-                    &display,
-                    placeholder,
-                    focused,
-                );
-                targets.push(([x + 20.0, fy, w - 40.0, field_h], Action::Field(name)));
+                ui.text_field(rx0, fy, cw, field_h, label, &display, placeholder, focused);
+                targets.push(([rx0, fy, cw, field_h], Action::Field(name)));
             }
             if editing.is_some_and(|field| field.starts_with("ely_")) {
                 button(
                     ui,
                     targets,
-                    [x + 20.0, footer_y, w - 40.0, footer_h],
+                    [rx0, footer_y, cw, footer_h],
                     "Done editing",
                     Action::FinishNameEdit,
                     true,
@@ -825,27 +917,44 @@ impl Login {
             if !self.message.is_empty() && banner_avail >= 36.0 {
                 status_banner(
                     ui,
-                    x + 20.0,
+                    rx0,
                     note_y,
-                    w - 40.0,
+                    cw,
                     banner_avail.min(54.0),
                     &self.message,
                     is_error_message(&self.message),
                 );
             } else if self.message.is_empty() && banner_avail >= 24.0 {
+                let pill = "authserver.ely.by";
+                let pill_w = ui.measure(Face::Medium, 11.5, pill) + 22.0;
+                ui.rounded(rx0, note_y, pill_w, 24.0, 12.0, color::with_alpha(login_diamond(), 0.18));
+                ui.centered_fit(
+                    Face::Medium,
+                    11.5,
+                    [rx0, note_y, pill_w, 24.0],
+                    login_diamond(),
+                    pill,
+                );
                 let hint = ui.fit_text(
                     Face::Regular,
                     12.0,
-                    "Leave two-factor code empty unless 2FA is enabled on Ely.by.",
-                    w - 40.0,
+                    "Leave two-factor code empty unless 2FA is enabled.",
+                    (cw - pill_w - 12.0).max(40.0),
                 );
-                ui.text(Face::Regular, 12.0, x + 20.0, note_y + 4.0, login_muted(), &hint);
+                ui.text(
+                    Face::Regular,
+                    12.0,
+                    rx0 + pill_w + 10.0,
+                    note_y + 4.0,
+                    login_muted(),
+                    &hint,
+                );
             }
-            let back_w = ((w - 48.0) * 0.34).clamp(96.0, 150.0);
+            let back_w = ((cw - 8.0) * 0.34).clamp(96.0, 150.0);
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y, back_w, footer_h],
+                [rx0, footer_y, back_w, footer_h],
                 "Back",
                 Action::Account,
                 false,
@@ -853,7 +962,7 @@ impl Login {
             button(
                 ui,
                 targets,
-                [x + 28.0 + back_w, footer_y, w - 48.0 - back_w, footer_h],
+                [rx0 + 8.0 + back_w, footer_y, cw - 8.0 - back_w, footer_h],
                 if self.pending() {
                     "Signing in..."
                 } else {
@@ -868,48 +977,80 @@ impl Login {
         if self.offline {
             let focused = editing == Some("name");
             ui.text_field(
-                x + 20.0,
+                rx0,
                 content_y,
-                w - 40.0,
+                cw,
                 58.0,
                 "Player name",
                 offline_name,
                 "Enter a name",
                 focused,
             );
-            targets.push(([x + 20.0, content_y, w - 40.0, 58.0], Action::Field("name")));
-            let count = format!("{}/16 characters", offline_name.chars().count());
+            targets.push(([rx0, content_y, cw, 58.0], Action::Field("name")));
+            let used = offline_name.chars().count();
+            let count = format!("{used}/16");
+            let count_w = ui.measure(Face::Medium, 12.0, &count);
             ui.text(
-                Face::Regular,
+                Face::Medium,
                 12.0,
-                x + 20.0,
+                rx0 + cw - count_w,
                 content_y + 66.0,
                 login_muted(),
                 &count,
             );
-            ui.hint_line(
-                x + 20.0,
-                content_y + 88.0,
-                w - 40.0,
+            let bar_y = content_y + 90.0;
+            ui.rounded(rx0, bar_y, cw, 6.0, 3.0, color::with_alpha(login_muted(), 0.25));
+            let ratio = (used as f32 / 16.0).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                ui.rounded(
+                    rx0,
+                    bar_y,
+                    (cw * ratio).max(6.0),
+                    6.0,
+                    3.0,
+                    if used >= 16 { login_danger() } else { login_accent() },
+                );
+            }
+            let pill = "Hanya lokal";
+            let pill_w = ui.measure(Face::Medium, 11.5, pill) + 22.0;
+            ui.rounded(rx0, bar_y + 18.0, pill_w, 24.0, 12.0, color::with_alpha(login_accent(), 0.18));
+            ui.centered_fit(
+                Face::Medium,
+                11.5,
+                [rx0, bar_y + 18.0, pill_w, 24.0],
+                login_accent(),
+                pill,
+            );
+            let note = ui.fit_text(
+                Face::Regular,
+                12.0,
                 "This name is local; it is not an online identity.",
+                (cw - pill_w - 12.0).max(40.0),
+            );
+            ui.text(
+                Face::Regular,
+                12.0,
+                rx0 + pill_w + 10.0,
+                bar_y + 22.0,
                 login_muted(),
+                &note,
             );
             if focused {
                 button(
                     ui,
                     targets,
-                    [x + 20.0, footer_y, w - 40.0, footer_h],
+                    [rx0, footer_y, cw, footer_h],
                     "Done editing",
                     Action::FinishNameEdit,
                     true,
                 );
                 return;
             }
-            let back_w = ((w - 48.0) * 0.34).clamp(96.0, 150.0);
+            let back_w = ((cw - 8.0) * 0.34).clamp(96.0, 150.0);
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y, back_w, footer_h],
+                [rx0, footer_y, back_w, footer_h],
                 "Back",
                 Action::Account,
                 false,
@@ -917,7 +1058,7 @@ impl Login {
             button(
                 ui,
                 targets,
-                [x + 28.0 + back_w, footer_y, w - 48.0 - back_w, footer_h],
+                [rx0 + 8.0 + back_w, footer_y, cw - 8.0 - back_w, footer_h],
                 "Use offline account",
                 Action::SelectOffline,
                 true,
@@ -927,15 +1068,15 @@ impl Login {
 
         // Microsoft
         let card_h = 86.0;
-        let card = [x + 20.0, content_y, w - 40.0, card_h];
-        ui.rounded(card[0], card[1], card[2], card[3], 8.0, login_surface());
+        let card = [rx0, content_y, cw, card_h];
+        ui.rounded(card[0], card[1], card[2], card[3], 14.0, login_surface());
         ui.stroke_rounded(
             card[0],
             card[1],
             card[2],
             card[3],
-            8.0,
-            2.0,
+            14.0,
+            1.5,
             if self.signed_in {
                 login_accent()
             } else {
@@ -985,19 +1126,12 @@ impl Login {
         let mut row_y = content_y + card_h + 12.0;
         if let Some(SignInState::Code(code)) = &self.state {
             let code_h = 84.0;
-            ui.rounded(
-                x + 20.0,
-                row_y,
-                w - 40.0,
-                code_h,
-                8.0,
-                login_surface_high(),
-            );
-            ui.stroke_rounded(x + 20.0, row_y, w - 40.0, code_h, 8.0, 2.0, login_accent());
+            ui.rounded(rx0, row_y, cw, code_h, 12.0, login_surface_high());
+            ui.stroke_rounded(rx0, row_y, cw, code_h, 12.0, 1.5, login_accent());
             ui.text(
                 Face::SemiBold,
                 12.0,
-                x + 34.0,
+                rx0 + 14.0,
                 row_y + 11.0,
                 login_accent(),
                 "SIGN-IN CODE",
@@ -1005,18 +1139,18 @@ impl Login {
             ui.text(
                 Face::SemiBold,
                 28.0,
-                x + 34.0,
+                rx0 + 14.0,
                 row_y + 32.0,
                 login_text(),
                 &code.user_code,
             );
             row_y += code_h + 10.0;
-            let half = (w - 52.0) * 0.5;
+            let half = (cw - 12.0) * 0.5;
             if row_y + footer_h <= sec_footer_y - 6.0 {
                 button(
                     ui,
                     targets,
-                    [x + 20.0, row_y, half, footer_h],
+                    [rx0, row_y, half, footer_h],
                     "Copy code",
                     Action::CopyLoginCode,
                     false,
@@ -1024,7 +1158,7 @@ impl Login {
                 button(
                     ui,
                     targets,
-                    [x + 32.0 + half, row_y, half, footer_h],
+                    [rx0 + 12.0 + half, row_y, half, footer_h],
                     "Open browser",
                     Action::LoginLink,
                     false,
@@ -1037,7 +1171,7 @@ impl Login {
             } else {
                 "You sign in inside Microsoft's browser; this app never sees your password."
             };
-            row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, text, login_muted(), 2) + 8.0;
+            row_y = paragraph(ui, rx0, row_y, cw, text, login_muted(), 2) + 8.0;
         }
         let message = if matches!(&self.state, Some(SignInState::Starting)) {
             "Requesting a sign-in code..."
@@ -1048,9 +1182,9 @@ impl Login {
             let avail_banner = (sec_footer_y - 8.0 - row_y).min(54.0);
             status_banner(
                 ui,
-                x + 20.0,
+                rx0,
                 row_y,
-                w - 40.0,
+                cw,
                 avail_banner,
                 message,
                 is_error_message(message),
@@ -1062,7 +1196,7 @@ impl Login {
             button(
                 ui,
                 targets,
-                [x + 20.0, row_y, w - 40.0, footer_h],
+                [rx0, row_y, cw, footer_h],
                 "Request Minecraft API approval",
                 Action::ReviewApp,
                 false,
@@ -1080,36 +1214,44 @@ impl Login {
         button(
             ui,
             targets,
-            [x + 20.0, footer_y, w - 40.0, footer_h],
+            [rx0, footer_y, cw, footer_h],
             label,
             action,
             true,
         );
-        let half = (w - 52.0) * 0.5;
+        let half = (cw - 12.0) * 0.5;
         button(
             ui,
             targets,
-            [x + 20.0, sec_footer_y, half, footer_h],
+            [rx0, sec_footer_y, half, footer_h],
             "Device code",
             Action::DeviceSignIn,
             false,
         );
-        let (second_label, second_action) = if self.pending() {
-            ("Cancel", Action::CancelLogin)
+        let second_rect = [rx0 + 12.0 + half, sec_footer_y, half, footer_h];
+        if self.pending() {
+            button(ui, targets, second_rect, "Cancel", Action::CancelLogin, false);
         } else if self.profile.is_some() {
-            ("Sign out", Action::SignOut)
+            danger_button(ui, targets, second_rect, "Sign out", Action::SignOut);
         } else {
-            ("Back", Action::Account)
-        };
-        button(
-            ui,
-            targets,
-            [x + 32.0 + half, sec_footer_y, half, footer_h],
-            second_label,
-            second_action,
-            false,
-        );
+            button(ui, targets, second_rect, "Back", Action::Account, false);
+        }
     }
+}
+
+fn danger_button(
+    ui: &mut Ui,
+    targets: &mut Vec<([f32; 4], Action)>,
+    rect: [f32; 4],
+    label: &str,
+    action: Action,
+) {
+    let [x, y, w, h] = rect;
+    let tone = login_danger();
+    ui.rounded(x, y, w, h, 10.0, color::with_alpha(tone, 0.14));
+    ui.stroke_rounded(x, y, w, h, 10.0, 1.5, color::with_alpha(tone, 0.8));
+    ui.centered_fit(Face::Medium, 14.0, [x, y, w, h], tone, label);
+    targets.push((rect, action));
 }
 
 impl Drop for Login {

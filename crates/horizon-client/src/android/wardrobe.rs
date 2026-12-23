@@ -28,6 +28,29 @@ pub(super) enum CloudAction {
 const FRONT_YAW: f32 = 335.0;
 const FRONT_PITCH: f32 = -8.0;
 
+/// The entrances the Home character can play: name and a short note.
+const INTRO_STYLES: [(&str, &str); 5] = [
+    ("Jalan", "Berjalan masuk (bawaan)"),
+    ("Cahaya", "Muncul dari sinar"),
+    ("Jatuh", "Mendarat dari langit"),
+    ("Portal", "Keluar dari lingkaran"),
+    ("Bintang", "Ledakan percikan"),
+];
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+fn mix_white(c: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let ch = |shift: u32| {
+        let v = ((c >> shift) & 0xff) as f32;
+        ((v + (255.0 - v) * t).round() as u32) << shift
+    };
+    (c & 0xff00_0000) | ch(0) | ch(8) | ch(16)
+}
+
 pub(super) struct Wardrobe {
     pub root: PathBuf,
     default_skin: PathBuf,
@@ -45,6 +68,10 @@ pub(super) struct Wardrobe {
     walk_yaw: Option<f32>,
     walk_start: Option<std::time::Instant>,
     walk_t: f32,
+    /// Which entrance the Home character plays: 0 walk, 1 light, 2 fall, 3 portal, 4 stars.
+    intro_style: u8,
+    /// The "Animasi" tab of the Skins page is open.
+    pub intro_tab: bool,
     born: std::time::Instant,
     last_tick: std::time::Instant,
     last_touch: std::time::Instant,
@@ -89,6 +116,8 @@ impl Wardrobe {
             walk_yaw: None,
             walk_start: None,
             walk_t: 0.0,
+            intro_style: 0,
+            intro_tab: false,
             born: std::time::Instant::now(),
             last_tick: std::time::Instant::now(),
             last_touch: std::time::Instant::now(),
@@ -107,8 +136,33 @@ impl Wardrobe {
             tab_changed_at: None,
             selection_changed_at: None,
         };
+        value.intro_style = Self::load_intro_style(&value.root);
         value.preview();
         value
+    }
+    fn load_intro_style(root: &Path) -> u8 {
+        std::fs::read_to_string(root.join("intro_style.txt"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u8>().ok())
+            .filter(|style| *style < INTRO_STYLES.len() as u8)
+            .unwrap_or(0)
+    }
+    pub fn intro_style(&self) -> u8 {
+        self.intro_style
+    }
+    /// Saves the chosen entrance and plays it again the next time Home is drawn.
+    pub fn set_intro_style(&mut self, style: u8) {
+        if style as usize >= INTRO_STYLES.len() {
+            return;
+        }
+        self.intro_style = style;
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(self.root.join("intro_style.txt"), style.to_string());
+        self.restart_intro();
+    }
+    pub fn restart_intro(&mut self) {
+        self.walk_t = 0.0;
+        self.walk_start = None;
     }
     pub fn open(&mut self, offline: &str, client_id: &str) {
         let account = Accounts::load().selected().cloned();
@@ -481,7 +535,64 @@ impl Wardrobe {
     }
     /// 1.0 while the character is still off-screen, 0.0 once it has walked in.
     pub fn walk_offset(&self) -> f32 {
+        if self.intro_style != 0 {
+            return 0.0;
+        }
         1.0 - Self::walk_pos(self.walk_t)
+    }
+    /// The limbs of the entrance styles 1-4 at progress `p` (0..1); the body itself is moved in `draw_character`.
+    fn intro_pose(style: u8, p: f32, pose: &mut preview::Pose) {
+        let s = (p * 28.0).sin();
+        match style {
+            1 => {
+                let open = 1.0 - smooth((p - 0.3) / 0.5);
+                pose.lift_r = 120.0 * open;
+                pose.lift_l = 120.0 * open;
+                pose.elbow_r = 30.0 * open;
+                pose.elbow_l = 30.0 * open;
+                pose.head_pitch = -10.0 * open;
+            }
+            2 => {
+                let flail = 1.0 - smooth((p - 0.5) / 0.1);
+                let land = smooth((p - 0.55) / 0.1) * smooth((0.85 - p) / 0.2);
+                pose.lift_r = 150.0 * flail;
+                pose.lift_l = 150.0 * flail;
+                pose.leg_r = 25.0 * s * flail;
+                pose.leg_l = -25.0 * s * flail;
+                pose.elbow_r = 25.0 * flail;
+                pose.elbow_l = 25.0 * flail;
+                pose.knee_r = 40.0 * land;
+                pose.knee_l = 40.0 * land;
+                pose.bob = -0.8 * land;
+            }
+            3 => {
+                let climb = 1.0 - smooth((p - 0.5) / 0.4);
+                pose.lift_r = 150.0 * climb * (0.6 + 0.4 * s);
+                pose.lift_l = 150.0 * climb * (0.6 - 0.4 * s);
+                pose.knee_r = 30.0 * climb * s.max(0.0);
+                pose.knee_l = 30.0 * climb * (-s).max(0.0);
+                pose.elbow_r = 35.0 * climb;
+                pose.elbow_l = 35.0 * climb;
+            }
+            _ => {
+                let jump = 1.0 - smooth((p - 0.35) / 0.45);
+                pose.lift_r = 130.0 * jump;
+                pose.lift_l = 130.0 * jump;
+                pose.leg_r = 22.0 * jump;
+                pose.leg_l = -22.0 * jump;
+                pose.knee_r = 25.0 * jump;
+                pose.knee_l = 25.0 * jump;
+                pose.bob = 0.6 * jump;
+            }
+        }
+    }
+    /// Style and progress of an entrance that is still playing (or waiting to start).
+    fn intro_fx(&self) -> Option<(u8, f32)> {
+        if self.intro_style == 0 || self.walk_t >= 1.0 {
+            None
+        } else {
+            Some((self.intro_style, self.walk_t))
+        }
     }
     /// How far along the path the character is: fast at first, easing to a stop.
     fn walk_pos(p: f32) -> f32 {
@@ -538,32 +649,37 @@ impl Wardrobe {
         let mut yaw = None;
         let walking = if self.walk_t < 1.0 { self.walk_start } else { None };
         if let Some(start) = walking {
-            let p = (now.duration_since(start).as_secs_f32() / 3.0).clamp(0.0, 1.0);
+            let dur = if self.intro_style == 0 { 3.0 } else { 2.4 };
+            let p = (now.duration_since(start).as_secs_f32() / dur).clamp(0.0, 1.0);
             self.walk_t = p;
             // The feet follow the distance covered, so they never slide over the floor.
             let pos = Self::walk_pos(p);
-            let phase = pos * 3.2 * std::f32::consts::TAU;
-            let speed = (1.0 - p).clamp(0.0, 1.0);
-            let amp = (0.4 + 0.6 * speed) * ease(p * 10.0) * ease((1.0 - p) / 0.16);
-            let (sn, cs) = phase.sin_cos();
-            let s = sn * amp;
-            pose.leg_r = 32.0 * s;
-            pose.leg_l = -32.0 * s;
-            pose.arm_r = -34.0 * s;
-            pose.arm_l = 34.0 * s;
-            pose.knee_r = 42.0 * cs.max(0.0) * amp;
-            pose.knee_l = 42.0 * (-cs).max(0.0) * amp;
-            pose.elbow_r = (14.0 + 20.0 * (-cs).max(0.0)) * amp;
-            pose.elbow_l = (14.0 + 20.0 * cs.max(0.0)) * amp;
-            pose.lift_r = 4.0 * amp;
-            pose.lift_l = 4.0 * amp;
-            pose.bob = -0.7 * sn.abs() * amp;
-            pose.body_yaw = 6.0 * s;
-            pose.lean = 5.0 * speed * ease(p * 6.0);
-            pose.head_yaw = -5.0 * s;
-            pose.head_pitch = 2.0 * cs * amp;
-            // Side view while walking in, then a smooth turn to face the front at the end.
-            yaw = Some(-85.0 + 60.0 * ease((p - 0.55) / 0.45));
+            if self.intro_style != 0 {
+                Self::intro_pose(self.intro_style, p, &mut pose);
+            } else {
+                let phase = pos * 3.2 * std::f32::consts::TAU;
+                let speed = (1.0 - p).clamp(0.0, 1.0);
+                let amp = (0.4 + 0.6 * speed) * ease(p * 10.0) * ease((1.0 - p) / 0.16);
+                let (sn, cs) = phase.sin_cos();
+                let s = sn * amp;
+                pose.leg_r = 32.0 * s;
+                pose.leg_l = -32.0 * s;
+                pose.arm_r = -34.0 * s;
+                pose.arm_l = 34.0 * s;
+                pose.knee_r = 42.0 * cs.max(0.0) * amp;
+                pose.knee_l = 42.0 * (-cs).max(0.0) * amp;
+                pose.elbow_r = (14.0 + 20.0 * (-cs).max(0.0)) * amp;
+                pose.elbow_l = (14.0 + 20.0 * cs.max(0.0)) * amp;
+                pose.lift_r = 4.0 * amp;
+                pose.lift_l = 4.0 * amp;
+                pose.bob = -0.7 * sn.abs() * amp;
+                pose.body_yaw = 6.0 * s;
+                pose.lean = 5.0 * speed * ease(p * 6.0);
+                pose.head_yaw = -5.0 * s;
+                pose.head_pitch = 2.0 * cs * amp;
+                // Side view while walking in, then a smooth turn to face the front at the end.
+                yaw = Some(-85.0 + 60.0 * ease((p - 0.55) / 0.45));
+            }
         } else {
             let breath = (t * 1.7).sin();
             let sway = (t * 1.3).sin();
@@ -644,18 +760,122 @@ impl Wardrobe {
     }
     /// Draws the current skin (already rasterised for the preview) inside `[x, y, w, h]`.
     pub fn draw_character(&self, ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
+        use horizon_client::ui_theme::color;
         let scale = (w / 160.0).min(h / 200.0);
         let ox = x + (w - 160.0 * scale) * 0.5;
         let oy = y + (h - 200.0 * scale) * 0.5;
-        for ([bx, by, bw, bh], col) in &self.bitmap {
+        let cx = ox + 80.0 * scale;
+        let base = oy + 200.0 * scale;
+        // Entrance effects: size, drop, fade, white-out and how much is revealed.
+        let (mut grow, mut drop, mut alpha, mut white, mut reveal) =
+            (1.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 1.0_f32);
+        let fx = self.intro_fx();
+        if let Some((style, p)) = fx {
+            match style {
+                1 => {
+                    alpha = smooth(p / 0.45);
+                    white = 1.0 - smooth((p - 0.25) / 0.55);
+                }
+                2 => {
+                    let f = (p / 0.58).clamp(0.0, 1.0);
+                    drop = -(1.0 - f * f) * h * 2.0;
+                    if p > 0.58 {
+                        let b = ((p - 0.58) / 0.42).clamp(0.0, 1.0);
+                        drop = -h * 0.18 * (1.0 - b) * (b * 3.0 * std::f32::consts::PI).sin().abs();
+                    }
+                }
+                3 => {
+                    reveal = smooth((p - 0.15) / 0.55);
+                    drop = (1.0 - reveal) * h * 0.25;
+                }
+                _ => {
+                    grow = if p < 0.6 {
+                        smooth(p / 0.6) * 1.15
+                    } else {
+                        1.15 - 0.15 * smooth((p - 0.6) / 0.4)
+                    };
+                    alpha = smooth(p / 0.3);
+                }
+            }
+        }
+        if let Some((3, p)) = fx {
+            // The portal ring under the feet, fading in and out around the climb.
+            let env = smooth(p / 0.2) * smooth((1.0 - p) / 0.2);
+            let ring_w = w * 0.95 * smooth(p / 0.25);
+            let ring_h = (h * 0.09).max(8.0);
             ui.rounded(
-                ox + bx * scale,
-                oy + by * scale,
-                bw * scale,
-                bh * scale,
-                0.0,
-                *col,
+                cx - ring_w * 0.5,
+                base - ring_h * 0.5,
+                ring_w,
+                ring_h,
+                ring_h * 0.5,
+                color::hex(0x8B7CFF, (90.0 * env) as u8),
             );
+            ui.stroke_rounded(
+                cx - ring_w * 0.5,
+                base - ring_h * 0.5,
+                ring_w,
+                ring_h,
+                ring_h * 0.5,
+                3.0,
+                color::hex(0x2DD4E8, (230.0 * env) as u8),
+            );
+        }
+        for ([bx, by, bw, bh], col) in &self.bitmap {
+            let (bx, by, bw, bh) = (*bx, *by, *bw, *bh);
+            if by > 200.0 * reveal {
+                continue;
+            }
+            let mut c = *col;
+            if white > 0.0 {
+                c = mix_white(c, white);
+            }
+            if alpha < 1.0 {
+                c = color::with_alpha(c, alpha);
+            }
+            ui.rounded(
+                cx + (bx * scale - 80.0 * scale) * grow,
+                base + (by * scale - 200.0 * scale) * grow + drop,
+                bw * scale * grow,
+                bh * scale * grow,
+                0.0,
+                c,
+            );
+        }
+        match fx {
+            Some((1, p)) => {
+                // A soft column of light that flashes while the character appears.
+                let beam = (p * std::f32::consts::PI).sin().max(0.0);
+                ui.rounded(
+                    cx - w * 0.3,
+                    oy - h * 0.3,
+                    w * 0.6,
+                    base - oy + h * 0.3,
+                    w * 0.3,
+                    color::hex(0xFFFFFF, (70.0 * beam) as u8),
+                );
+            }
+            Some((4, p)) => {
+                // Sparkles flying out of the spot where the character pops in.
+                let fly = smooth(p / 0.7);
+                let fade = 1.0 - smooth((p - 0.3) / 0.7);
+                for i in 0..12 {
+                    let a = i as f32 / 12.0 * std::f32::consts::TAU;
+                    let r = fly * w * 0.8;
+                    let px = cx + a.cos() * r;
+                    let py = base - h * 0.5 + a.sin() * r * 0.9;
+                    let size = 3.0 + 5.0 * fade;
+                    ui.rounded(
+                        px - size * 0.5,
+                        py - size * 0.5,
+                        size,
+                        size,
+                        size * 0.25,
+                        color::hex(0xFDE047, (255.0 * fade) as u8),
+                    );
+                }
+            }
+            _ => {}
         }
     }
     pub fn is_animating(&self) -> bool {
@@ -671,6 +891,7 @@ impl Wardrobe {
     }
 
     pub fn set_tab(&mut self, capes: bool) {
+        self.intro_tab = false;
         if self.capes != capes {
             self.capes = capes;
             self.tab_changed_at = Some(std::time::Instant::now());
@@ -746,6 +967,87 @@ impl Wardrobe {
         self.fingers.insert(touch.id, point);
         self.rerender();
         true
+    }
+
+    /// The "Animasi" tab: pick how the Home character enters, and play it on Home.
+    fn draw_intro_tab(&self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, rect: [f32; 4]) {
+        use horizon_client::ui_theme::active_theme;
+        let theme = active_theme();
+        let [x, y, w, _h] = rect;
+        let cols: usize = if w >= 420.0 { 3 } else { 2 };
+        let gap = 8.0;
+        let cw = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+        let ch = 74.0;
+        for (i, (name, note)) in INTRO_STYLES.iter().enumerate() {
+            let cx = x + (i % cols) as f32 * (cw + gap);
+            let cy = y + (i / cols) as f32 * (ch + gap);
+            let selected = self.intro_style as usize == i;
+            ui.rounded(
+                cx,
+                cy,
+                cw,
+                ch,
+                14.0,
+                if selected {
+                    theme.surface_selected
+                } else {
+                    theme.surface
+                },
+            );
+            ui.stroke_rounded(
+                cx,
+                cy,
+                cw,
+                ch,
+                14.0,
+                if selected { 1.5 } else { 1.0 },
+                if selected { theme.accent } else { theme.border },
+            );
+            ui.centered_fit(
+                Face::SemiBold,
+                13.0,
+                [cx + 4.0, cy + 10.0, cw - 8.0, 20.0],
+                theme.text_primary,
+                name,
+            );
+            ui.centered_fit(
+                Face::Regular,
+                10.5,
+                [cx + 4.0, cy + 31.0, cw - 8.0, 16.0],
+                theme.text_muted,
+                note,
+            );
+            ui.centered_fit(
+                Face::Medium,
+                10.5,
+                [cx + 4.0, cy + 50.0, cw - 8.0, 16.0],
+                if selected {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                },
+                if selected { "Dipakai" } else { "Pakai" },
+            );
+            targets.push(([cx, cy, cw, ch], Action::WardrobeIntro(i as u8)));
+        }
+        let rows = INTRO_STYLES.len().div_ceil(cols);
+        let by = y + rows as f32 * (ch + gap) + 4.0;
+        button(
+            ui,
+            targets,
+            [x, by, w.min(260.0), 36.0],
+            "Pratinjau di Beranda",
+            Action::WardrobeIntroPreview,
+            true,
+        );
+        ui.text(
+            Face::Regular,
+            10.5,
+            x,
+            by + 46.0,
+            theme.text_muted,
+            "Animasi ini dimainkan tiap kali Beranda dibuka.",
+        );
     }
 
     pub fn draw(
@@ -874,11 +1176,20 @@ impl Wardrobe {
         let rx = x + pw + 12.0;
         let rw = (w - pw - 12.0).max(120.0);
         let ty = top + slide_y;
-        ui.rounded(rx, ty, 150.0, 30.0, 15.0, theme.surface);
-        ui.stroke_rounded(rx, ty, 150.0, 30.0, 15.0, 1.0, theme.border);
-        for (i, (lbl, is_cape, active)) in [
-            (format!("Skin {skin_count}"), false, !self.capes),
-            (format!("Cape {cape_count}"), true, self.capes),
+        ui.rounded(rx, ty, 222.0, 30.0, 15.0, theme.surface);
+        ui.stroke_rounded(rx, ty, 222.0, 30.0, 15.0, 1.0, theme.border);
+        for (i, (lbl, action, active)) in [
+            (
+                format!("Skin {skin_count}"),
+                Action::WardrobeKind(false),
+                !self.capes && !self.intro_tab,
+            ),
+            (
+                format!("Cape {cape_count}"),
+                Action::WardrobeKind(true),
+                self.capes && !self.intro_tab,
+            ),
+            ("Animasi".to_owned(), Action::WardrobeIntroTab, self.intro_tab),
         ]
         .into_iter()
         .enumerate()
@@ -890,7 +1201,12 @@ impl Wardrobe {
             } else {
                 ui.centered_fit(Face::Medium, 11.0, tr, theme.text_muted, &lbl);
             }
-            targets.push((tr, Action::WardrobeKind(is_cape)));
+            targets.push((tr, action));
+        }
+        if self.intro_tab {
+            self.draw_intro_tab(ui, targets, [rx, top + 42.0, rw, (bottom - top - 42.0).max(80.0)]);
+            self.view = [top + 42.0, bottom, 0.0];
+            return;
         }
         let mut actions: Vec<(&str, Action, bool)> =
             vec![("+ Import", Action::WardrobeImport, true)];
