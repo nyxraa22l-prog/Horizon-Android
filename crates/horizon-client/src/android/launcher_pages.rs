@@ -7062,7 +7062,7 @@ impl Launcher {
                         slug: (*id).to_owned(),
                         title: (*title).to_owned(),
                         summary: (*desc).to_owned(),
-                        author: match *id {
+                        author: match id {
                             "punchy" => "Dev Punchy Man",
                             "liteminer" => "Kaf",
                             "armorhud" | "customhud" | "freelook" => "Starling Extras",
@@ -7073,7 +7073,7 @@ impl Launcher {
                         icon: None,
                         page: String::new(),
                         kind: crate::browser::Kind::Mod,
-                        license: match *id {
+                        license: match id {
                             "punchy" => "All rights reserved (Dev Punchy Man)",
                             "liteminer" => "MIT",
                             "armorhud" | "customhud" | "freelook" => "See the mod's source",
