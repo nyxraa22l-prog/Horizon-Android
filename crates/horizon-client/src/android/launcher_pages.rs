@@ -2139,7 +2139,13 @@ impl Launcher {
                     &mut ui,
                     &mut self.targets,
                     btn_rect,
-                    if enabled { "Installed" } else { "Install" },
+                    if lumi_tab {
+                        if enabled { "Terunduh" } else { "Unduh" }
+                    } else if enabled {
+                        "Installed"
+                    } else {
+                        "Install"
+                    },
                     Action::ToggleBundled(id),
                     !enabled,
                 );
@@ -2476,10 +2482,12 @@ impl Launcher {
                 Icon::Monitor,
                 Action::BgMenu,
             );
+            // Wide: Discord and the flame sit top-left under the logo; narrow: beside the bg button.
+            let (dx, dy) = if narrow { (bx + 38.0, by) } else { (12.0, 92.0) };
             floating_pill(
                 &mut ui,
                 &mut self.targets,
-                [bx + 38.0, by, 74.0, 30.0],
+                [dx, dy, 74.0, 30.0],
                 "Discord",
                 Action::Discord,
             );
@@ -2488,7 +2496,7 @@ impl Launcher {
                 self.streak.save();
             }
             let lost = self.streak.lost();
-            let chip = [w - 100.0, pill_y, 88.0, 30.0];
+            let chip = if narrow { [bx + 120.0, by, 88.0, 30.0] } else { [12.0, 54.0, 88.0, 30.0] };
             glass(&mut ui, chip[0], chip[1], chip[2], chip[3], 15.0, None);
             draw_flame(&mut ui, chip[0] + 8.0, chip[1] + 5.0, 20.0, color::hex(0xFF8A3D, 255));
             let day_text = format!("{} hari", self.streak.count);
@@ -2501,8 +2509,12 @@ impl Launcher {
                 self.targets.push(([0.0, 0.0, w, h], Action::StreakCard));
                 let card_w = 236.0;
                 let card_h = if lost.is_some() { 222.0 } else { 176.0 };
-                let cx = (w - card_w - 12.0).max(8.0);
-                let cy = (chip[1] - card_h - 6.0).max(8.0);
+                let cx = chip[0].min(w - card_w - 8.0).max(8.0);
+                let cy = if narrow {
+                    (chip[1] - card_h - 6.0).max(8.0)
+                } else {
+                    chip[1] + chip[3] + 6.0
+                };
                 glass(&mut ui, cx, cy, card_w, card_h, 14.0, Some(my3_surface()));
                 self.targets.push(([cx, cy, card_w, card_h], Action::StreakKeep));
                 draw_flame(&mut ui, cx + 14.0, cy + 12.0, 34.0, color::hex(0xFF8A3D, 255));
