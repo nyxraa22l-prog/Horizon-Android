@@ -29,12 +29,57 @@ const FRONT_YAW: f32 = 335.0;
 const FRONT_PITCH: f32 = -8.0;
 
 /// The entrances the Home character can play: name and a short note.
+/// How long the premium entrances (styles 1-4) play.
+const INTRO_SECS: f32 = 3.8;
+
+fn rnd(i: u32, k: u32) -> f32 {
+    let mut v = i.wrapping_mul(747_796_405).wrapping_add(k.wrapping_mul(2_891_336_453));
+    v ^= v >> 13;
+    v = v.wrapping_mul(1_274_126_177);
+    ((v ^ (v >> 16)) & 0xffff) as f32 / 65535.0
+}
+
+fn fx_dot(ui: &mut Ui, x: f32, y: f32, size: f32, rgb: u32, a: f32) {
+    use horizon_client::ui_theme::color;
+    let a = a.clamp(0.0, 1.0);
+    if a <= 0.01 || size < 0.5 {
+        return;
+    }
+    ui.rounded(x - size * 0.5, y - size * 0.5, size, size, size * 0.5, color::hex(rgb, (255.0 * a) as u8));
+}
+
+fn fx_glow(ui: &mut Ui, x: f32, y: f32, r: f32, rgb: u32, a: f32) {
+    fx_dot(ui, x, y, r * 2.4, rgb, a * 0.18);
+    fx_dot(ui, x, y, r * 1.6, rgb, a * 0.3);
+    fx_dot(ui, x, y, r, rgb, a * 0.9);
+}
+
+fn fx_ring(ui: &mut Ui, cx: f32, cy: f32, rx: f32, ry: f32, th: f32, rgb: u32, a: f32) {
+    use horizon_client::ui_theme::color;
+    let a = a.clamp(0.0, 1.0);
+    if a <= 0.01 || rx < 2.0 || ry < 1.0 {
+        return;
+    }
+    ui.stroke_rounded(cx - rx, cy - ry, rx * 2.0, ry * 2.0, rx.min(ry), th, color::hex(rgb, (255.0 * a) as u8));
+}
+
+fn fx_spark(ui: &mut Ui, x: f32, y: f32, r: f32, a: f32) {
+    use horizon_client::ui_theme::color;
+    let a = a.clamp(0.0, 1.0);
+    if a <= 0.02 {
+        return;
+    }
+    let c = color::hex(0xFFFFFF, (255.0 * a) as u8);
+    ui.rounded(x - r, y - 0.8, r * 2.0, 1.6, 0.8, c);
+    ui.rounded(x - 0.8, y - r, 1.6, r * 2.0, 0.8, c);
+}
+
 const INTRO_STYLES: [(&str, &str); 5] = [
     ("Jalan", "Berjalan masuk (bawaan)"),
-    ("Cahaya", "Muncul dari sinar"),
-    ("Jatuh", "Mendarat dari langit"),
-    ("Portal", "Keluar dari lingkaran"),
-    ("Bintang", "Ledakan percikan"),
+    ("Cahaya", "Sinar turun, kilatan cahaya"),
+    ("Jatuh", "Jatuh dari langit, gelombang kejut"),
+    ("Portal", "Melangkah keluar dari portal"),
+    ("Bintang", "Bintang menyatu jadi karakter"),
 ];
 
 fn smooth(x: f32) -> f32 {
@@ -542,47 +587,73 @@ impl Wardrobe {
     }
     /// The limbs of the entrance styles 1-4 at progress `p` (0..1); the body itself is moved in `draw_character`.
     fn intro_pose(style: u8, p: f32, pose: &mut preview::Pose) {
-        let s = (p * 28.0).sin();
+        let ts = p * INTRO_SECS;
+        let wave = |pose: &mut preview::Pose, k: f32| {
+            pose.lift_r = 150.0 * k;
+            pose.elbow_r = 35.0 * k * (ts * 9.0).sin();
+            pose.lean = -2.5 * k;
+            pose.head_yaw = 6.0 * k * (ts * 2.0).sin();
+        };
         match style {
             1 => {
-                let open = 1.0 - smooth((p - 0.3) / 0.5);
-                pose.lift_r = 120.0 * open;
-                pose.lift_l = 120.0 * open;
-                pose.elbow_r = 30.0 * open;
-                pose.elbow_l = 30.0 * open;
-                pose.head_pitch = -10.0 * open;
+                // Arms stretch wide in the light, then settle with a small bounce.
+                let open = 1.0 - smooth((p - 0.34) / 0.3);
+                pose.lift_r = 125.0 * open;
+                pose.lift_l = 125.0 * open;
+                pose.elbow_r = 18.0 * open;
+                pose.elbow_l = 18.0 * open;
+                pose.head_pitch = -12.0 * open;
+                pose.bob = 0.5 * open;
+                wave(pose, smooth((p - 0.7) / 0.08));
             }
             2 => {
-                let flail = 1.0 - smooth((p - 0.5) / 0.1);
-                let land = smooth((p - 0.55) / 0.1) * smooth((0.85 - p) / 0.2);
-                pose.lift_r = 150.0 * flail;
-                pose.lift_l = 150.0 * flail;
-                pose.leg_r = 25.0 * s * flail;
-                pose.leg_l = -25.0 * s * flail;
-                pose.elbow_r = 25.0 * flail;
-                pose.elbow_l = 25.0 * flail;
-                pose.knee_r = 40.0 * land;
-                pose.knee_l = 40.0 * land;
-                pose.bob = -0.8 * land;
+                let fall = if p < 0.3 { 1.0 } else { 0.0 };
+                let flail = (p * 140.0).sin();
+                pose.lift_r = 150.0 * fall;
+                pose.lift_l = 150.0 * fall;
+                pose.elbow_r = 40.0 * fall * flail;
+                pose.elbow_l = -40.0 * fall * flail;
+                pose.leg_r = 28.0 * fall * flail;
+                pose.leg_l = -28.0 * fall * flail;
+                pose.knee_r = 35.0 * fall;
+                pose.knee_l = 35.0 * fall;
+                // Deep crouch on impact, then straighten up.
+                let q = smooth((p - 0.3) / 0.03) * (1.0 - smooth((p - 0.36) / 0.14));
+                pose.knee_r += 75.0 * q;
+                pose.knee_l += 75.0 * q;
+                pose.bob = -1.2 * q;
+                pose.head_pitch = 14.0 * q;
+                wave(pose, smooth((p - 0.62) / 0.08));
             }
             3 => {
-                let climb = 1.0 - smooth((p - 0.5) / 0.4);
-                pose.lift_r = 150.0 * climb * (0.6 + 0.4 * s);
-                pose.lift_l = 150.0 * climb * (0.6 - 0.4 * s);
-                pose.knee_r = 30.0 * climb * s.max(0.0);
-                pose.knee_l = 30.0 * climb * (-s).max(0.0);
-                pose.elbow_r = 35.0 * climb;
-                pose.elbow_l = 35.0 * climb;
+                // Steps out of the portal with a swinging walk, then waves.
+                let walking = smooth((p - 0.2) / 0.03) * (1.0 - smooth((p - 0.6) / 0.08));
+                let sn = (((p - 0.2) / 0.4).clamp(0.0, 1.0) * 3.0 * std::f32::consts::TAU).sin();
+                let cs = (((p - 0.2) / 0.4).clamp(0.0, 1.0) * 3.0 * std::f32::consts::TAU).cos();
+                pose.leg_r = 28.0 * sn * walking;
+                pose.leg_l = -28.0 * sn * walking;
+                pose.arm_r = -30.0 * sn * walking;
+                pose.arm_l = 30.0 * sn * walking;
+                pose.knee_r = 38.0 * cs.max(0.0) * walking;
+                pose.knee_l = 38.0 * (-cs).max(0.0) * walking;
+                pose.bob = -0.6 * sn.abs() * walking;
+                pose.body_yaw = 5.0 * sn * walking;
+                wave(pose, smooth((p - 0.66) / 0.08));
             }
             _ => {
-                let jump = 1.0 - smooth((p - 0.35) / 0.45);
-                pose.lift_r = 130.0 * jump;
-                pose.lift_l = 130.0 * jump;
-                pose.leg_r = 22.0 * jump;
-                pose.leg_l = -22.0 * jump;
-                pose.knee_r = 25.0 * jump;
-                pose.knee_l = 25.0 * jump;
-                pose.bob = 0.6 * jump;
+                // Forms out of stars, floats down, then throws both arms up.
+                let k = smooth((p - 0.55) / 0.1);
+                pose.lift_r = 150.0 * k;
+                pose.lift_l = 150.0 * k;
+                pose.elbow_r = 25.0 * k * (ts * 7.0).sin();
+                pose.elbow_l = 25.0 * k * (ts * 7.0 + 1.0).sin();
+                pose.head_pitch = -8.0 * k;
+                pose.bob = 0.5 * k * (ts * 5.0).sin().abs();
+                let float = 1.0 - smooth((p - 0.38) / 0.3);
+                pose.leg_r = 10.0 * float;
+                pose.leg_l = -10.0 * float;
+                pose.knee_r = 25.0 * float;
+                pose.knee_l = 25.0 * float;
             }
         }
     }
@@ -649,7 +720,7 @@ impl Wardrobe {
         let mut yaw = None;
         let walking = if self.walk_t < 1.0 { self.walk_start } else { None };
         if let Some(start) = walking {
-            let dur = if self.intro_style == 0 { 3.0 } else { 2.4 };
+            let dur = if self.intro_style == 0 { 3.0 } else { INTRO_SECS };
             let p = (now.duration_since(start).as_secs_f32() / dur).clamp(0.0, 1.0);
             self.walk_t = p;
             // The feet follow the distance covered, so they never slide over the floor.
@@ -761,65 +832,199 @@ impl Wardrobe {
     /// Draws the current skin (already rasterised for the preview) inside `[x, y, w, h]`.
     pub fn draw_character(&self, ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
         use horizon_client::ui_theme::color;
+        use std::f32::consts::{PI, TAU};
         let scale = (w / 160.0).min(h / 200.0);
         let ox = x + (w - 160.0 * scale) * 0.5;
         let oy = y + (h - 200.0 * scale) * 0.5;
         let cx = ox + 80.0 * scale;
         let base = oy + 200.0 * scale;
-        // Entrance effects: size, drop, fade, white-out and how much is revealed.
+        let cwid = 160.0 * scale;
+        let chh = 200.0 * scale;
+        let mid_y = base - chh * 0.5;
+        // Entrance effects: size, drop, fade, white-out, squash, shake and how much is revealed.
         let (mut grow, mut drop, mut alpha, mut white, mut reveal) =
             (1.0_f32, 0.0_f32, 1.0_f32, 0.0_f32, 1.0_f32);
+        let (mut sx, mut sy, mut shake) = (1.0_f32, 1.0_f32, 0.0_f32);
         let fx = self.intro_fx();
         if let Some((style, p)) = fx {
             match style {
                 1 => {
-                    alpha = smooth(p / 0.45);
-                    white = 1.0 - smooth((p - 0.25) / 0.55);
+                    alpha = smooth((p - 0.27) / 0.06);
+                    white = 1.0 - smooth((p - 0.3) / 0.22);
+                    drop = -chh * 0.22 * (1.0 - smooth((p - 0.28) / 0.27));
+                    grow = 0.9 + 0.1 * smooth((p - 0.28) / 0.25);
+                    let land = ((p - 0.55) / 0.12).clamp(0.0, 1.0);
+                    if land > 0.0 && land < 1.0 {
+                        sy = 1.0 - 0.06 * (land * PI).sin();
+                        sx = 1.0 + 0.03 * (land * PI).sin();
+                    }
                 }
                 2 => {
-                    let f = (p / 0.58).clamp(0.0, 1.0);
-                    drop = -(1.0 - f * f) * h * 2.0;
-                    if p > 0.58 {
-                        let b = ((p - 0.58) / 0.42).clamp(0.0, 1.0);
-                        drop = -h * 0.18 * (1.0 - b) * (b * 3.0 * std::f32::consts::PI).sin().abs();
+                    if p < 0.3 {
+                        let f = ((p - 0.04) / 0.26).clamp(0.0, 1.0);
+                        drop = -(1.0 - f * f) * h * 2.2;
+                        sy = 1.08;
+                        sx = 0.95;
+                    } else {
+                        let u = ((p - 0.3) / 0.22).clamp(0.0, 1.0);
+                        sy = 0.7 + 0.3 * (smooth(u) + 0.14 * (u * TAU).sin() * (1.0 - u));
+                        sx = 1.0 / sy.sqrt();
+                        shake = 12.0 * scale * (-(p - 0.3) * 14.0).exp() * (p * 420.0).sin();
                     }
                 }
                 3 => {
-                    reveal = smooth((p - 0.15) / 0.55);
-                    drop = (1.0 - reveal) * h * 0.25;
+                    let e = smooth((p - 0.2) / 0.4);
+                    grow = 0.55 + 0.45 * e;
+                    alpha = smooth((p - 0.2) / 0.06);
+                    white = 0.8 * (1.0 - smooth((p - 0.2) / 0.2));
+                    drop = -chh * 0.5 * (1.0 - e);
                 }
                 _ => {
-                    grow = if p < 0.6 {
-                        smooth(p / 0.6) * 1.15
-                    } else {
-                        1.15 - 0.15 * smooth((p - 0.6) / 0.4)
-                    };
-                    alpha = smooth(p / 0.3);
+                    alpha = smooth((p - 0.36) / 0.08);
+                    white = 1.0 - smooth((p - 0.38) / 0.28);
+                    drop = -chh * 0.12 * (1.0 - smooth((p - 0.38) / 0.3));
+                    grow = 0.85 + 0.15 * smooth((p - 0.38) / 0.3);
                 }
             }
         }
-        if let Some((3, p)) = fx {
-            // The portal ring under the feet, fading in and out around the climb.
-            let env = smooth(p / 0.2) * smooth((1.0 - p) / 0.2);
-            let ring_w = w * 0.95 * smooth(p / 0.25);
-            let ring_h = (h * 0.09).max(8.0);
-            ui.rounded(
-                cx - ring_w * 0.5,
-                base - ring_h * 0.5,
-                ring_w,
-                ring_h,
-                ring_h * 0.5,
-                color::hex(0x8B7CFF, (90.0 * env) as u8),
-            );
-            ui.stroke_rounded(
-                cx - ring_w * 0.5,
-                base - ring_h * 0.5,
-                ring_w,
-                ring_h,
-                ring_h * 0.5,
-                3.0,
-                color::hex(0x2DD4E8, (230.0 * env) as u8),
-            );
+        let cxs = cx + shake;
+        // Effects behind the character.
+        if let Some((style, p)) = fx {
+            let ts = p * INTRO_SECS;
+            match style {
+                1 => {
+                    let be = smooth((p - 0.04) / 0.22) * (1.0 - 0.55 * smooth((p - 0.3) / 0.3));
+                    let top = y - h * 0.35;
+                    for k in 0..3 {
+                        let bw = w * (0.62 - 0.17 * k as f32);
+                        ui.rounded(
+                            cxs - bw * 0.5,
+                            top,
+                            bw,
+                            base - top,
+                            bw * 0.5,
+                            color::hex(0xC9C0FF, ((26.0 + 22.0 * k as f32) * be) as u8),
+                        );
+                    }
+                    let pr = smooth((p - 0.08) / 0.3);
+                    ui.rounded(
+                        cxs - w * 0.5 * pr,
+                        base - chh * 0.05,
+                        w * pr,
+                        chh * 0.1,
+                        chh * 0.05,
+                        color::hex(0x8B7CFF, (80.0 * pr) as u8),
+                    );
+                    for i in 0..16u32 {
+                        let t0 = 0.06 + rnd(i, 0) * 0.6;
+                        let u = (p - t0) / 0.35;
+                        if u > 0.0 && u < 1.0 {
+                            let px = cxs + (rnd(i, 1) - 0.5) * w * 0.7 + (u * 6.0 + i as f32).sin() * 4.0;
+                            let rgb = if i % 3 == 0 { 0x2DD4E8 } else { 0xFFFFFF };
+                            fx_dot(ui, px, base - u * chh * 1.1, 2.0 + 3.0 * rnd(i, 2), rgb, (u * PI).sin());
+                        }
+                    }
+                }
+                2 => {
+                    let f = ((p - 0.04) / 0.26).clamp(0.0, 1.0);
+                    let sh = if p < 0.3 { 0.25 + 0.75 * f * f } else { 1.0 };
+                    ui.rounded(
+                        cxs - cwid * 0.42 * sh,
+                        base - chh * 0.03,
+                        cwid * 0.84 * sh,
+                        chh * 0.07,
+                        chh * 0.035,
+                        color::hex(0x000000, (110.0 * sh) as u8),
+                    );
+                    ui.rounded(
+                        cxs - cwid * 0.6 * sh,
+                        base - chh * 0.04,
+                        cwid * 1.2 * sh,
+                        chh * 0.09,
+                        chh * 0.045,
+                        color::hex(0x6D5BFF, (50.0 * sh) as u8),
+                    );
+                    if p > 0.04 && p < 0.3 {
+                        for i in 0..8u32 {
+                            let sxp = cxs + (i as f32 - 3.5) * cwid * 0.12;
+                            let len = chh * (0.7 + rnd(i, 3));
+                            ui.rounded(
+                                sxp - 1.0,
+                                base + drop - chh * 0.2 - len,
+                                2.0,
+                                len,
+                                1.0,
+                                color::hex(0xBFB5FF, (110.0 * f) as u8),
+                            );
+                        }
+                    }
+                }
+                3 => {
+                    let open = smooth((p - 0.04) / 0.16) * (1.0 - smooth((p - 0.72) / 0.14));
+                    if open > 0.02 {
+                        let prx = cwid * 0.42 * open;
+                        let pry = chh * 0.62 * open;
+                        fx_ring(ui, cxs, base, cwid * 0.8 * open, chh * 0.07, 3.0, 0x2DD4E8, 0.5 * open);
+                        ui.rounded(
+                            cxs - prx,
+                            mid_y - pry,
+                            prx * 2.0,
+                            pry * 2.0,
+                            prx,
+                            color::hex(0x1B0F45, (225.0 * open) as u8),
+                        );
+                        for k in 0..3 {
+                            let kk = k as f32;
+                            let sw = 0.78 - 0.2 * kk + 0.05 * (ts * 3.0 + kk * 2.0).sin();
+                            let rgb = if k % 2 == 0 { 0x8B7CFF } else { 0x2DD4E8 };
+                            fx_ring(ui, cxs, mid_y, prx * sw, pry * sw, 3.0, rgb, 0.55 * open);
+                        }
+                        fx_ring(ui, cxs, mid_y, prx * 1.12, pry * 1.08, 10.0, 0x6D5BFF, 0.25 * open);
+                        fx_ring(ui, cxs, mid_y, prx * 1.04, pry * 1.03, 5.0, 0xE6F8FF, 0.9 * open);
+                        for i in 0..14u32 {
+                            let a = i as f32 / 14.0 * TAU + ts * 2.6;
+                            let rgb = if i % 2 == 0 { 0x2DD4E8 } else { 0xFF6EC7 };
+                            fx_dot(ui, cxs + prx * 1.06 * a.cos(), mid_y + pry * 1.06 * a.sin(), 5.0, rgb, open);
+                        }
+                    }
+                }
+                _ => {
+                    let au = smooth((p - 0.38) / 0.12) * (1.0 - smooth((p - 0.9) / 0.1));
+                    fx_glow(ui, cxs, mid_y, cwid * 0.55, 0x7C4DFF, 0.5 * au);
+                    ui.rounded(
+                        cxs - cwid * 0.7 * au,
+                        base - chh * 0.04,
+                        cwid * 1.4 * au,
+                        chh * 0.08,
+                        chh * 0.04,
+                        color::hex(0x5B7CFF, (90.0 * au) as u8),
+                    );
+                    if p < 0.37 {
+                        for i in 0..26u32 {
+                            let a0 = rnd(i, 0) * TAU;
+                            let r0 = w * (0.55 + 0.6 * rnd(i, 1));
+                            let d0 = 0.06 * rnd(i, 2);
+                            let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                            let rgb = [0x2DD4E8, 0xFF6EC7, 0xFFFFFF, 0x8B7CFF][(i % 4) as usize];
+                            for k in 0..4 {
+                                let pk = ((p - 0.05 - d0 - k as f32 * 0.008) / 0.3).clamp(0.0, 1.0);
+                                if pk > 0.0 && pk < 1.0 {
+                                    let r = r0 * (1.0 - smooth(pk));
+                                    let ang = a0 + dir * 3.2 * pk;
+                                    fx_dot(
+                                        ui,
+                                        cxs + r * ang.cos(),
+                                        mid_y + r * ang.sin() * 0.7,
+                                        6.0 - k as f32,
+                                        rgb,
+                                        1.0 - k as f32 / 4.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         for ([bx, by, bw, bh], col) in &self.bitmap {
             let (bx, by, bw, bh) = (*bx, *by, *bw, *bh);
@@ -834,48 +1039,128 @@ impl Wardrobe {
                 c = color::with_alpha(c, alpha);
             }
             ui.rounded(
-                cx + (bx * scale - 80.0 * scale) * grow,
-                base + (by * scale - 200.0 * scale) * grow + drop,
-                bw * scale * grow,
-                bh * scale * grow,
+                cxs + (bx * scale - 80.0 * scale) * grow * sx,
+                base + (by * scale - 200.0 * scale) * grow * sy + drop,
+                bw * scale * grow * sx,
+                bh * scale * grow * sy,
                 0.0,
                 c,
             );
         }
-        match fx {
-            Some((1, p)) => {
-                // A soft column of light that flashes while the character appears.
-                let beam = (p * std::f32::consts::PI).sin().max(0.0);
-                ui.rounded(
-                    cx - w * 0.3,
-                    oy - h * 0.3,
-                    w * 0.6,
-                    base - oy + h * 0.3,
-                    w * 0.3,
-                    color::hex(0xFFFFFF, (70.0 * beam) as u8),
-                );
-            }
-            Some((4, p)) => {
-                // Sparkles flying out of the spot where the character pops in.
-                let fly = smooth(p / 0.7);
-                let fade = 1.0 - smooth((p - 0.3) / 0.7);
-                for i in 0..12 {
-                    let a = i as f32 / 12.0 * std::f32::consts::TAU;
-                    let r = fly * w * 0.8;
-                    let px = cx + a.cos() * r;
-                    let py = base - h * 0.5 + a.sin() * r * 0.9;
-                    let size = 3.0 + 5.0 * fade;
-                    ui.rounded(
-                        px - size * 0.5,
-                        py - size * 0.5,
-                        size,
-                        size,
-                        size * 0.25,
-                        color::hex(0xFDE047, (255.0 * fade) as u8),
-                    );
+        // Effects in front of the character.
+        if let Some((style, p)) = fx {
+            let ts = p * INTRO_SECS;
+            match style {
+                1 => {
+                    for (n, r0) in [0.28_f32, 0.36].iter().enumerate() {
+                        let u = (p - r0) / 0.3;
+                        if u > 0.0 && u < 1.0 {
+                            let e = 1.0 - (1.0 - u) * (1.0 - u);
+                            let rgb = if n == 0 { 0x2DD4E8 } else { 0x8B7CFF };
+                            fx_ring(ui, cxs, base, cwid * (0.1 + 0.9 * e), chh * 0.06 * (0.3 + e), 3.0, rgb, 1.0 - u);
+                        }
+                    }
+                    let fl = if p < 0.28 {
+                        smooth((p - 0.2) / 0.08)
+                    } else {
+                        (1.0 - (p - 0.28) / 0.14).max(0.0)
+                    };
+                    ui.rounded(x, y, w, h, 0.0, color::hex(0xFFFFFF, (150.0 * fl) as u8));
+                    if p > 0.6 {
+                        for (i, (dx, dy)) in [(-0.45_f32, 0.8_f32), (0.5, 0.65), (-0.3, 0.3), (0.35, 0.2)].iter().enumerate() {
+                            let k = (ts * 3.0 + i as f32 * 1.3).sin().max(0.0);
+                            fx_spark(ui, cx + dx * cwid, base - dy * chh, 6.0 + 8.0 * k, k * k);
+                        }
+                    }
+                }
+                2 => {
+                    for r0 in [0.3_f32, 0.36] {
+                        let u = (p - r0) / 0.3;
+                        if u > 0.0 && u < 1.0 {
+                            fx_ring(ui, cxs, base, cwid * (0.2 + 1.1 * u), chh * 0.08 * (0.3 + u), 3.0, 0x2DD4E8, 1.0 - u);
+                        }
+                    }
+                    if p >= 0.3 {
+                        let u = ((p - 0.3) / 0.3).clamp(0.0, 1.0);
+                        for i in 0..14u32 {
+                            let vx = (rnd(i, 4) - 0.5) * 2.0 * cwid * 1.1;
+                            let vy = -(0.2 + rnd(i, 5) * 0.8) * chh * 0.5;
+                            fx_dot(
+                                ui,
+                                cx + vx * u,
+                                base - 4.0 + vy * u + chh * 0.7 * u * u,
+                                (3.0 + 5.0 * rnd(i, 6)) * (1.0 - 0.4 * u),
+                                0xB9AEE0,
+                                1.0 - u,
+                            );
+                        }
+                        let fade = (1.0 - (p - 0.3) / 0.5).clamp(0.0, 1.0);
+                        for i in 0..6u32 {
+                            let len = cwid * (0.15 + 0.5 * rnd(i, 7)) * smooth(u * 3.0);
+                            let left = if i % 2 == 0 { 0.0 } else { len };
+                            let yy = base + ((i % 3) as f32 - 1.0) * chh * 0.015;
+                            ui.rounded(cx - left, yy, len, 2.0, 1.0, color::hex(0x2DD4E8, (200.0 * fade) as u8));
+                        }
+                        let fl = (1.0 - (p - 0.3) / 0.06).max(0.0);
+                        ui.rounded(x, y, w, h, 0.0, color::hex(0xFFFFFF, (70.0 * fl) as u8));
+                    }
+                }
+                3 => {
+                    let u = ((p - 0.22) / 0.3).clamp(0.0, 1.0);
+                    if p > 0.22 && u < 1.0 {
+                        for i in 0..18u32 {
+                            let a = rnd(i, 8) * TAU;
+                            let sp = rnd(i, 9) * w * 0.9;
+                            let rgb = [0x2DD4E8, 0x8B7CFF, 0xFF6EC7, 0xFFFFFF][(i % 4) as usize];
+                            fx_dot(ui, cxs + a.cos() * sp * u, mid_y + a.sin() * sp * u * 1.2 + 30.0 * u * u, 5.0 - 2.0 * u, rgb, 1.0 - u);
+                        }
+                    }
+                    let fl = (1.0 - (p - 0.22) / 0.1).max(0.0);
+                    ui.rounded(x, y, w, h, 0.0, color::hex(0xCFE9FF, (60.0 * fl) as u8));
+                }
+                _ => {
+                    let fl = if p < 0.38 {
+                        smooth((p - 0.32) / 0.06)
+                    } else {
+                        (1.0 - (p - 0.38) / 0.1).max(0.0)
+                    };
+                    ui.rounded(x, y, w, h, 0.0, color::hex(0xFFFFFF, (130.0 * fl) as u8));
+                    let u = ((p - 0.38) / 0.4).clamp(0.0, 1.0);
+                    if p > 0.38 && u < 1.0 {
+                        for (n, rgb) in [0x2DD4E8_u32, 0xFF6EC7].iter().enumerate() {
+                            let uu = ((p - 0.38 - 0.05 * n as f32) / 0.4).clamp(0.0, 1.0);
+                            if uu > 0.0 && uu < 1.0 {
+                                fx_ring(ui, cxs, mid_y, cwid * (0.2 + 1.2 * uu), chh * (0.08 + 0.3 * uu), 3.0, *rgb, 1.0 - uu);
+                            }
+                        }
+                        for i in 0..28u32 {
+                            let a = rnd(i, 10) * TAU;
+                            let sp = (0.3 + rnd(i, 11)) * w * 0.8;
+                            let rgb = [0xFFFFFF, 0x2DD4E8, 0xFF6EC7, 0x8B7CFF][(i % 4) as usize];
+                            fx_dot(ui, cxs + a.cos() * sp * u, mid_y + a.sin() * sp * u * 0.9 + 40.0 * u * u, 4.0, rgb, 1.0 - u);
+                        }
+                    }
+                    let k = smooth((p - 0.46) / 0.1) * (1.0 - smooth((p - 0.9) / 0.1));
+                    if k > 0.02 {
+                        for n in 0..2u32 {
+                            let nf = n as f32;
+                            let dir = if n == 0 { 1.0 } else { -1.0 };
+                            let rx = cwid * (0.75 + 0.15 * nf);
+                            let ry = chh * (0.14 + 0.05 * nf);
+                            let rgb = if n == 0 { 0x2DD4E8 } else { 0xFF6EC7 };
+                            fx_ring(ui, cxs, mid_y + chh * 0.1, rx, ry, 1.5, rgb, 0.35 * k);
+                            for i in 0..10u32 {
+                                let a = ts * 2.2 * dir + i as f32 * TAU / 10.0;
+                                fx_dot(ui, cxs + rx * a.cos(), mid_y + chh * 0.1 + ry * a.sin(), 6.0 - (i % 5) as f32, 0xFFFFFF, k * (1.0 - (i % 5) as f32 / 6.0));
+                            }
+                        }
+                        for (i, (dx, dy)) in [(-0.6_f32, 1.0_f32), (0.65, 0.8), (-0.45, 0.35), (0.5, 0.25)].iter().enumerate() {
+                            let kk = (ts * 3.0 + i as f32 * 1.1).sin().max(0.0);
+                            fx_spark(ui, cx + dx * cwid, base - dy * chh, 6.0 + 8.0 * kk, kk * kk * k);
+                        }
+                    }
                 }
             }
-            _ => {}
         }
     }
     pub fn is_animating(&self) -> bool {
