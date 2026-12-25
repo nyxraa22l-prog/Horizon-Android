@@ -158,7 +158,14 @@ pub fn begin(kind: Kind, home: PathBuf) -> std::result::Result<(), String> {
         picker_failed("Android document picker is unavailable");
         return Err("Android document picker is unavailable".into());
     }
-    notice(format!("Choose a {} file", kind.label()), false);
+    if kind == Kind::Mods {
+        notice(
+            "Pilih file .hmod. Mod dari luar: pasang dengan risiko sendiri, butuh HP 64-bit",
+            false,
+        );
+    } else {
+        notice(format!("Choose a {} file", kind.label()), false);
+    }
     Ok(())
 }
 

@@ -13,6 +13,8 @@ use winit::{
 
 thread_local! {
     static ACTIVE_SLIDER_DRAG: std::cell::Cell<Option<(Action, f32, f32)>> = const { std::cell::Cell::new(None) };
+    static PREPARING_MODS: std::cell::RefCell<Vec<(&'static str, std::time::Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static OPEN_SETTING_INFO: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static SLIDER_TRACK_TARGETS: std::cell::RefCell<Vec<([f32; 4], Action, f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -284,6 +286,7 @@ impl AnimState {
             || self.theme_pulse < 0.99
             || self.section_expand.iter().any(|v| *v > 0.01 && *v < 0.99)
             || self.switches.values().any(|v| *v > 0.005 && *v < 0.995)
+            || any_mod_preparing()
     }
 }
 
@@ -417,6 +420,7 @@ pub(super) enum Action {
     MusicAdd,
     MusicToggle,
     MusicNext,
+    SettingInfo(u32),
     MusicDelete,
     MousePickImage,
     MouseResetImage,
@@ -610,6 +614,33 @@ fn toggle(
     }
 }
 
+/// How long a LumiNyx mod shows "Menyiapkan" before it turns on.
+const PREPARE_SECS: f32 = 2.4;
+
+/// Progress 0..1 of a mod being prepared, if it is.
+fn prepare_progress(id: &str) -> Option<f32> {
+    PREPARING_MODS.with(|p| {
+        p.borrow()
+            .iter()
+            .find(|(m, _)| *m == id)
+            .map(|(_, t)| (t.elapsed().as_secs_f32() / PREPARE_SECS).min(1.0))
+    })
+}
+
+fn any_mod_preparing() -> bool {
+    PREPARING_MODS.with(|p| !p.borrow().is_empty())
+}
+
+/// A stable id for a setting row, taken from its title.
+fn setting_key(title: &str) -> u32 {
+    let mut h: u32 = 2_166_136_261;
+    for b in title.bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    h | 1
+}
+
 /// Draws a list of setting cards. Section headers and narrow screens use one full-width column;
 /// otherwise the cards sit in two columns without their subtitles. Returns the content height.
 #[allow(clippy::too_many_arguments)]
@@ -637,7 +668,8 @@ fn draw_setting_grid<'a>(
     let mut cy = 0.0f32;
     let mut col = 0usize;
     for (title, sub, ctrl) in rows {
-        let full = !two || matches!(ctrl, SettingControl::SectionHeader(..));
+        let open_row = !sub.is_empty() && OPEN_SETTING_INFO.with(|c| c.get()) == setting_key(title);
+        let full = !two || open_row || matches!(ctrl, SettingControl::SectionHeader(..));
         if full {
             if col == 1 {
                 cy += cell_step;
@@ -751,11 +783,7 @@ fn draw_setting_card(
         (h - 2.0).max(24.0),
         8.0,
         2.0,
-        if is_active_card {
-            my3_accent()
-        } else {
-            my3_card_border()
-        },
+        my3_card_border(),
     );
     if is_active_card {
         ui.rounded(
@@ -779,6 +807,13 @@ fn draw_setting_card(
             SettingControl::SectionHeader(..) => 0.0,
         };
         let title_max = (w - reserve - 16.0).max(50.0);
+        if !subtitle.is_empty() {
+            let rect = [x, y, title_max + 16.0, h];
+            list_targets.push((rect, Action::SettingInfo(setting_key(title))));
+            if let Some(c) = ui.clip_rect(rect) {
+                targets.push((c, Action::SettingInfo(setting_key(title))));
+            }
+        }
         let fitted_title = ui.fit_text(Face::SemiBold, 13.5, title, title_max);
         ui.text(
             Face::SemiBold,
@@ -790,24 +825,45 @@ fn draw_setting_card(
         );
     } else {
         let text_max = (w - 236.0).max(90.0);
-        let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max);
+        let key = setting_key(title);
+        let has_info = !subtitle.is_empty();
+        let open = has_info && OPEN_SETTING_INFO.with(|c| c.get()) == key;
+        let fitted_title = ui.fit_text(Face::SemiBold, 15.0, title, text_max - 22.0);
+        let title_y = if open { y + 10.0 } else { y + (h - 20.0) * 0.5 };
         ui.text(
             Face::SemiBold,
             15.0,
             x + 16.0,
-            y + 10.0,
+            title_y,
             my3_text(),
             &fitted_title,
         );
-        let fitted_sub = ui.fit_text(Face::Regular, 13.0, subtitle, text_max);
-        ui.text(
-            Face::Regular,
-            13.0,
-            x + 16.0,
-            y + 34.0,
-            my3_muted(),
-            &fitted_sub,
-        );
+        if has_info {
+            let tw = ui.measure(Face::SemiBold, 15.0, &fitted_title);
+            ui.icon(
+                Icon::ChevronDown,
+                x + 16.0 + tw + 8.0,
+                title_y + 3.0,
+                13.0,
+                my3_muted(),
+            );
+            let rect = [x, y, text_max + 16.0, h];
+            list_targets.push((rect, Action::SettingInfo(key)));
+            if let Some(c) = ui.clip_rect(rect) {
+                targets.push((c, Action::SettingInfo(key)));
+            }
+        }
+        if open {
+            let fitted_sub = ui.fit_text(Face::Regular, 13.0, subtitle, text_max);
+            ui.text(
+                Face::Regular,
+                13.0,
+                x + 16.0,
+                y + 34.0,
+                my3_muted(),
+                &fitted_sub,
+            );
+        }
     }
 
     match right_control {
@@ -1938,7 +1994,13 @@ impl Launcher {
                 &mut ui,
                 &mut self.targets,
                 [bx, tool_y, import_w, tool_h],
-                if compact { "Import" } else { "Import file" },
+                if self.catalog.lumi_tab && page == Page::Mods {
+                    if compact { "Impor" } else { "Impor .hmod" }
+                } else if compact {
+                    "Import"
+                } else {
+                    "Import file"
+                },
                 Action::Import(kind),
                 false,
             );
@@ -2062,6 +2124,20 @@ impl Launcher {
                 );
             }
 
+            let finished: Vec<&'static str> = PREPARING_MODS.with(|p| {
+                let mut p = p.borrow_mut();
+                let done: Vec<&'static str> = p
+                    .iter()
+                    .filter(|(_, t)| t.elapsed().as_secs_f32() >= PREPARE_SECS)
+                    .map(|(m, _)| *m)
+                    .collect();
+                p.retain(|(_, t)| t.elapsed().as_secs_f32() < PREPARE_SECS);
+                done
+            });
+            for id in finished {
+                let _ = self.toggle_bundled_mod(id);
+            }
+
             let fallback_icon = page_icon(page);
             ui.set_clip(Some([
                 content_x - 2.0,
@@ -2142,11 +2218,15 @@ impl Launcher {
                 if let Some(c) = ui.clip_rect(card_rect) {
                     self.targets.push((c, Action::OpenBundledProject(id)));
                 }
+                let prep = prepare_progress(id);
+                let prep_label = format!("Menyiapkan {}%", (prep.unwrap_or(0.0) * 100.0) as u32);
                 button(
                     &mut ui,
                     &mut self.targets,
                     btn_rect,
-                    if lumi_tab {
+                    if prep.is_some() {
+                        prep_label.as_str()
+                    } else if lumi_tab {
                         if enabled { "Terunduh" } else { "Unduh" }
                     } else if enabled {
                         "Installed"
@@ -2156,6 +2236,16 @@ impl Launcher {
                     Action::ToggleBundled(id),
                     !enabled,
                 );
+                if let Some(frac) = prep {
+                    ui.rounded(
+                        btn_rect[0] + 6.0,
+                        btn_rect[1] + btn_rect[3] - 5.0,
+                        ((btn_rect[2] - 12.0) * frac).max(2.0),
+                        3.0,
+                        1.5,
+                        my3_accent(),
+                    );
+                }
             }
 
             for (index, &(i, p)) in page_catalog_rows.iter().enumerate() {
@@ -2808,7 +2898,8 @@ impl Launcher {
                     && point[0] <= rect[0] + rect[2]
                     && point[1] >= rect[1]
                     && point[1] <= rect[1] + rect[3]
-            }) {
+            }) && (*w < ui.w * 0.9 || *h < ui.h * 0.9)
+            {
                 let sc = horizon_client::ui_theme::motion::press_scale(true, 0.0);
                 let sw = *w * sc;
                 let sh = *h * sc;
@@ -2837,6 +2928,7 @@ impl Launcher {
             && let Some((action, time)) = self.feedback
             && time.elapsed() < std::time::Duration::from_millis(260)
             && let Some(([x, y, w, h], _)) = self.targets.iter().find(|(_, a)| *a == action)
+            && (*w < ui.w * 0.9 || *h < ui.h * 0.9)
         {
             let p = (time.elapsed().as_secs_f32() / 0.26).clamp(0.0, 1.0);
             let spring = horizon_client::ui_theme::motion::spring_expressive_spatial(p);
@@ -7108,6 +7200,7 @@ impl Launcher {
             Some(Action::SettingsCat(cat)) => {
                 self.catalog.page = Page::Settings;
                 self.catalog.settings_category = cat;
+                OPEN_SETTING_INFO.with(|c| c.set(0));
                 self.catalog.scroll = 0.0;
                 self.anim.trigger_page_transition();
             }
@@ -7678,7 +7771,14 @@ impl Launcher {
                 self.catalog.status = "Disposable cache budget saved. Applies on next Play; not a total RAM or VRAM limit.".into();
             }
             Some(Action::ToggleBundled(id)) => {
-                self.toggle_bundled_mod(id)?;
+                if LUMI_MODS.contains(&id) && !self.catalog.bundled_enabled.contains(id) {
+                    if prepare_progress(id).is_none() {
+                        PREPARING_MODS.with(|p| p.borrow_mut().push((id, std::time::Instant::now())));
+                        self.catalog.status = format!("Menyiapkan {id}...");
+                    }
+                } else {
+                    self.toggle_bundled_mod(id)?;
+                }
             }
             Some(Action::GameFiles) => {
                 self.catalog.status = if crate::platform::open_documents(crate::document_store::ROOT) {
@@ -7905,6 +8005,9 @@ impl Launcher {
                 self.streak.open = !self.streak.open;
                 self.anim.account_card = false;
                 self.anim.bg_menu = false;
+            }
+            Some(Action::SettingInfo(key)) => {
+                OPEN_SETTING_INFO.with(|c| c.set(if c.get() == key { 0 } else { key }));
             }
             Some(Action::StreakKeep) => {}
             Some(Action::StreakRestore) => {
