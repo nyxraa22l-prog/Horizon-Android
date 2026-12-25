@@ -11,6 +11,10 @@ mod login;
 mod pages;
 #[path = "streak.rs"]
 mod streak;
+#[path = "music.rs"]
+mod music;
+#[path = "cursor_image.rs"]
+mod cursor_image;
 #[path = "wardrobe.rs"]
 mod wardrobe;
 use horizon_client::{
@@ -67,6 +71,8 @@ pub(super) struct Launcher {
     login: login::Login,
     wardrobe: wardrobe::Wardrobe,
     streak: streak::Streak,
+    music: music::Music,
+    cursor_image: cursor_image::CursorImage,
     session_worker: Option<mpsc::Receiver<std::result::Result<PreparedAccount, String>>>,
     session_ready: bool,
     prepared_session: Option<PathBuf>,
@@ -240,9 +246,13 @@ impl Launcher {
         let mut wardrobe = wardrobe::Wardrobe::new(&home);
         wardrobe.open(&catalog.config.name, &catalog.config.microsoft_client_id);
         let streak = streak::Streak::load(&home);
+        let music = music::Music::load(&home);
+        let cursor_image = cursor_image::CursorImage::load(&home);
         Self {
             wardrobe,
             streak,
+            music,
+            cursor_image,
             home,
             controller_edges: Default::default(),
             controller_repeat: None,
@@ -761,6 +771,7 @@ impl Launcher {
 
 impl ApplicationHandler for Launcher {
     fn resumed(&mut self, events: &ActiveEventLoop) {
+        self.music.background(false);
         self.configure_screen();
         if let Some(game) = &mut self.game {
             return game.resumed(events);
@@ -771,6 +782,7 @@ impl ApplicationHandler for Launcher {
         }
     }
     fn suspended(&mut self, events: &ActiveEventLoop) {
+        self.music.background(true);
         crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
         if let Some(game) = &mut self.game {
             return game.suspended(events);
@@ -781,6 +793,8 @@ impl ApplicationHandler for Launcher {
         }
     }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        self.music.tick();
+        self.cursor_image.sync_if_due();
         if crate::documents::handle_event(&event) {
             return;
         }

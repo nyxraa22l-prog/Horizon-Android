@@ -1531,9 +1531,22 @@ impl Settings {
     ) -> std::result::Result<PresetMeta, String> {
         let value: serde_json::Value = serde_json::from_slice(bytes)
             .map_err(|e| format!("Invalid control JSON file: {e}"))?;
-        let mut parsed: Self = serde_json::from_value(value.clone())
-            .map_err(|e| format!("Unrecognized control preset format: {e}"))?;
-        let style = Self::detect_control_style(&value, &parsed);
+        let (mut parsed, style): (Self, ControlStyle) = if super::pojav::is_pojav(&value) {
+            // A Zalith / Pojav layout: its buttons become GoyControl custom buttons.
+            let list = super::pojav::buttons(&value);
+            if list.is_empty() {
+                return Err("Layout Zalith/Pojav ini tidak punya tombol yang dikenali".into());
+            }
+            let mut converted = Self::default_for_style(ControlStyle::GoyControl);
+            converted.custom_buttons = list;
+            converted.preset_name = String::new();
+            (converted, ControlStyle::GoyControl)
+        } else {
+            let parsed: Self = serde_json::from_value(value.clone())
+                .map_err(|e| format!("Unrecognized control preset format: {e}"))?;
+            let style = Self::detect_control_style(&value, &parsed);
+            (parsed, style)
+        };
         Self::ensure_system_storage(game_home, style);
 
         let stem = file_name

@@ -409,6 +409,82 @@ fn mouse_button_rects(w: f32, h: f32) -> [([f32; 4], bool); 2] {
     ]
 }
 
+/// A picture the player chose for the virtual mouse: square RGBA frames (`size` x `size`).
+pub struct PointerSprite {
+    pub size: u32,
+    pub frames: Vec<Vec<u8>>,
+    pub delays_ms: Vec<u32>,
+}
+
+static CUSTOM_POINTER: std::sync::Mutex<Option<std::sync::Arc<PointerSprite>>> =
+    std::sync::Mutex::new(None);
+static CUSTOM_POINTER_CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// Sets (or clears, with `None`) the picture drawn in place of the arrow.
+pub fn set_custom_pointer(sprite: Option<PointerSprite>) {
+    let mut slot = CUSTOM_POINTER.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = sprite.map(std::sync::Arc::new);
+}
+
+fn custom_pointer() -> Option<std::sync::Arc<PointerSprite>> {
+    CUSTOM_POINTER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Draws the chosen picture with its top-left corner on the cursor, one square per pixel.
+fn draw_custom_pointer(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    cursor: (f32, f32),
+    scale: f32,
+    sprite: &PointerSprite,
+) {
+    let n = sprite.size.max(1) as usize;
+    if sprite.frames.is_empty() {
+        return;
+    }
+    let total: u32 = sprite.delays_ms.iter().sum::<u32>().max(1);
+    let clock = CUSTOM_POINTER_CLOCK.get_or_init(Instant::now);
+    let mut at = (clock.elapsed().as_millis() % u128::from(total)) as u32;
+    let mut index = 0;
+    for (i, delay) in sprite.delays_ms.iter().enumerate() {
+        if at < *delay {
+            index = i;
+            break;
+        }
+        at -= *delay;
+        index = i;
+    }
+    let Some(frame) = sprite.frames.get(index.min(sprite.frames.len() - 1)) else {
+        return;
+    };
+    let sw = batch.width.max(1.0);
+    let sh = batch.height.max(1.0);
+    let side = (sh * 0.075).clamp(22.0, 44.0) * scale;
+    let cell = side / n as f32;
+    let x0 = cursor.0.clamp(0.0, (sw - side).max(0.0));
+    let y0 = cursor.1.clamp(0.0, (sh - side).max(0.0));
+    for row in 0..n {
+        for col in 0..n {
+            let at = (row * n + col) * 4;
+            let Some(px) = frame.get(at..at + 4) else {
+                continue;
+            };
+            if px[3] < 16 {
+                continue;
+            }
+            let (x, y) = (x0 + col as f32 * cell, y0 + row as f32 * cell);
+            batch.fill_quad(
+                atlas,
+                [[x, y], [x + cell, y], [x + cell, y + cell], [x, y + cell]],
+                rgba(px[0], px[1], px[2], px[3]),
+            );
+        }
+    }
+}
+
 /// Faithful Windows 11-style standard arrow pointer (`aero_arrow`) with sub-pixel
 /// vector geometry, crisp dark outline, pure white body, subtle contact shadow,
 /// and exact tip hotspot at `(cursor.0, cursor.1)` clamped cleanly to the screen bounds.
@@ -418,6 +494,10 @@ pub fn draw_pointer(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32), 
     } else {
         1.0
     };
+    if let Some(sprite) = custom_pointer() {
+        draw_custom_pointer(batch, atlas, cursor, scale, &sprite);
+        return;
+    }
     let sw = batch.width.max(1.0);
     let sh = batch.height.max(1.0);
     let h = (sh * 0.052).clamp(12.0, 15.5) * scale;

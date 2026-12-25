@@ -414,6 +414,13 @@ pub(super) enum Action {
     BgDefault,
     AccountCardClose,
     StreakCard,
+    MusicAdd,
+    MusicToggle,
+    MusicNext,
+    MusicDelete,
+    MousePickImage,
+    MouseResetImage,
+    BackupSaves,
     StreakKeep,
     StreakRestore,
     AccountAdd,
@@ -5418,7 +5425,7 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 12;
+                let count = 19;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
@@ -5454,7 +5461,19 @@ impl Launcher {
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                self.music.rescan_if_due();
+                let music_now = if self.music.count() == 0 {
+                    "Belum ada lagu: tambahkan dari file (mp3, ogg, wav, m4a, flac)".to_owned()
+                } else {
+                    format!("{} lagu  •  {}", self.music.count(), self.music.title())
+                };
+                let music_delete_sub = if self.music.count() == 0 {
+                    "Tidak ada lagu".to_owned()
+                } else {
+                    format!("Hapus file '{}' dari daftar", self.music.title())
+                };
+                let music_state = if self.music.is_playing() { "Jeda" } else { "Putar" };
+                let rows: [(&str, &str, SettingControl<'_>); 19] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
@@ -5527,6 +5546,46 @@ impl Launcher {
                             Action::ToggleLanguage,
                             false,
                         ),
+                    ),
+                    (
+                        "MUSIK, KURSOR & CADANGAN",
+                        "Lagu sendiri, mouse virtual kustom, dan cadangan dunia",
+                        SettingControl::SectionHeader("LumiNyx", Icon::Folder),
+                    ),
+                    (
+                        "Musik: tambah lagu",
+                        &music_now,
+                        SettingControl::Button("Tambah lagu", Action::MusicAdd, true),
+                    ),
+                    (
+                        "Musik: putar / jeda",
+                        "Berhenti sendiri saat app ditinggal, lanjut saat kembali",
+                        SettingControl::Button(music_state, Action::MusicToggle, false),
+                    ),
+                    (
+                        "Musik: lagu berikutnya",
+                        "Pindah ke lagu selanjutnya di daftar",
+                        SettingControl::Button("Berikutnya", Action::MusicNext, false),
+                    ),
+                    (
+                        "Musik: hapus lagu ini",
+                        &music_delete_sub,
+                        SettingControl::Button("Hapus", Action::MusicDelete, false),
+                    ),
+                    (
+                        "Mouse virtual: gambar atau GIF",
+                        "Pilih gambar atau GIF untuk pointer mouse virtual di game",
+                        SettingControl::Button("Pilih gambar", Action::MousePickImage, true),
+                    ),
+                    (
+                        "Mouse virtual: kembali ke panah bawaan",
+                        "Hapus gambar kustom dan pakai panah biasa",
+                        SettingControl::Button("Reset", Action::MouseResetImage, false),
+                    ),
+                    (
+                        "Cadangkan dunia ke folder pilihanmu",
+                        "Simpan semua dunia (saves) sebagai zip di folder publik yang kamu pilih",
+                        SettingControl::Button("Cadangkan", Action::BackupSaves, false),
                     ),
                 ];
 
@@ -7788,6 +7847,59 @@ impl Launcher {
                 self.anim.account_card_at = std::time::Instant::now();
                 self.anim.bg_menu = false;
                 self.login.refresh_status();
+            }
+            Some(Action::MusicAdd) => {
+                let dir = self.music.dir().to_path_buf();
+                match crate::documents::begin_into_dir(dir) {
+                    Ok(()) => self.catalog.status = "Pilih file lagu dari HP".into(),
+                    Err(err) => self.catalog.status = err,
+                }
+            }
+            Some(Action::MusicToggle) => {
+                self.music.rescan_if_due();
+                if self.music.count() == 0 {
+                    self.catalog.status = "Belum ada lagu: tambahkan dulu".into();
+                } else {
+                    self.music.toggle();
+                }
+            }
+            Some(Action::MusicNext) => {
+                if self.music.count() == 0 {
+                    self.catalog.status = "Belum ada lagu: tambahkan dulu".into();
+                } else {
+                    self.music.next();
+                }
+            }
+            Some(Action::MusicDelete) => {
+                self.music.delete_current();
+            }
+            Some(Action::MousePickImage) => {
+                self.cursor_image.clear_folder();
+                let dir = self.cursor_image.dir().to_path_buf();
+                match crate::documents::begin_into_dir(dir) {
+                    Ok(()) => self.catalog.status = "Pilih gambar atau GIF untuk mouse".into(),
+                    Err(err) => self.catalog.status = err,
+                }
+            }
+            Some(Action::MouseResetImage) => {
+                self.cursor_image.clear_folder();
+                self.catalog.status = "Mouse kembali ke panah bawaan".into();
+            }
+            Some(Action::BackupSaves) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                let saves = game_home.join("saves");
+                if !saves.is_dir() {
+                    self.catalog.status = "Belum ada dunia untuk dicadangkan".into();
+                } else {
+                    match crate::documents::export_folder_prepared(
+                        &self.home,
+                        self.catalog.config.profile,
+                        &saves,
+                    ) {
+                        Ok((_, _, msg)) => self.catalog.status = msg,
+                        Err(e) => self.catalog.status = e,
+                    }
+                }
             }
             Some(Action::StreakCard) => {
                 self.streak.open = !self.streak.open;
