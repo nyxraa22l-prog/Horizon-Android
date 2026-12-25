@@ -5425,7 +5425,7 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 19;
+                let count = 20;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
@@ -5473,7 +5473,7 @@ impl Launcher {
                     format!("Hapus file '{}' dari daftar", self.music.title())
                 };
                 let music_state = if self.music.is_playing() { "Jeda" } else { "Putar" };
-                let rows: [(&str, &str, SettingControl<'_>); 19] = [
+                let rows: [(&str, &str, SettingControl<'_>); 20] = [
                     (
                         "APPEARANCE, DPI SCALING & MOTION",
                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
