@@ -565,23 +565,11 @@ fn input(s: &State, field: Field, placeholder: &str, secret: bool) -> Kind {
 
 /// The foot strip: on the front screen the two switches and "Done"; on a page, "Back".
 fn sidebar(s: &State, f: &Frame) -> Vec<Widget> {
-    let v = &s.view;
     let r = f.side;
     let mut out = Vec::new();
     if s.tab == Tab::Home {
-        let cw = ((r[2] - 2.0 * GAP) / 3.0).floor();
-        out.push(Widget {
-            id: 950,
-            rect: [r[0], r[1], cw, r[3]],
-            kind: Kind::Toggle { label: "Microphone".into(), on: !v.muted, act: Act::Do(Action::Mute) },
-        });
-        out.push(Widget {
-            id: 951,
-            rect: [r[0] + cw + GAP, r[1], cw, r[3]],
-            kind: Kind::Toggle { label: "Voice chat".into(), on: !v.disabled, act: Act::Do(Action::Disable) },
-        });
-        let x = r[0] + 2.0 * (cw + GAP);
-        out.push(Widget { id: 952, rect: [x, r[1], r[0] + r[2] - x, r[3]], kind: button("Done", Act::Close) });
+        let w = (r[2] * 0.5).floor();
+        out.push(Widget { id: 952, rect: [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]], kind: button("Done", Act::Close) });
     } else {
         let back = match s.tab {
             Tab::Microphones | Tab::Speakers => Tab::Audio,
@@ -615,15 +603,13 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
     let full = col.w;
     match s.tab {
         Tab::Home => {
-            col.y += 2.0;
-            col.text("Talk with players near you, or make a group.", DIM);
-            col.text("Press the V key in the game to talk.", FAINT);
-            col.y += 6.0;
+            // The title and help are drawn above (see `draw`); the tiles start below them.
+            col.y += 26.0;
             let tiles: Vec<Kind> = SIDEBAR
                 .iter()
                 .map(|(tab, label)| Kind::Tab { label: (*label).to_owned(), lit: false, tab: *tab })
                 .collect();
-            let h = (c[3] - (col.y - top) - 4.0).clamp(44.0, 80.0);
+            let h = (c[3] - (col.y - top) - 4.0).clamp(50.0, 96.0);
             col.row(h, tiles);
         }
         Tab::Players => {
@@ -750,6 +736,14 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             ]);
         }
         Tab::Audio => {
+            col.heading("SWITCHES");
+            col.row(
+                ROW,
+                vec![
+                    Kind::Toggle { label: "Microphone".into(), on: !v.muted, act: Act::Do(Action::Mute) },
+                    Kind::Toggle { label: "Voice chat".into(), on: !v.disabled, act: Act::Do(Action::Disable) },
+                ],
+            );
             col.heading("DEVICES");
             col.put(ROW, button(format!("Microphone: {}", v.microphone.as_deref().unwrap_or("Default")), Act::Go(Tab::Microphones)));
             col.put(ROW, button(format!("Speakers: {}", v.speakers.as_deref().unwrap_or("Default")), Act::Go(Tab::Speakers)));
@@ -859,6 +853,12 @@ fn framed(batch: &mut HudBatch, atlas: &HudAtlas, r: Rect, inner: Rgba, edge: Rg
     rounded(batch, atlas, [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], inner);
 }
 
+const ICON_PLAYERS: [&str; 12] = ["............", ".....##.....", "....####....", "....####....", ".....##.....", "...######...", "..########..", "..########..", "..##.##.##..", "..##.##.##..", "............", "............"];
+const ICON_GROUP: [&str; 12] = ["............", "..##....##..", ".####..####.", ".####..####.", "..##....##..", ".########.#.", "#.######.##.", "..#....#.#..", "..##..##.##.", "............", "............", "............"];
+const ICON_AUDIO: [&str; 12] = ["............", "......#.....", ".....##..#..", "..####.#..#.", "..###..#.#..", "..###..#.#..", "..####.#..#.", ".....##..#..", "......#.....", "............", "............", "............"];
+const ICON_TALK: [&str; 12] = ["............", ".....##.....", "....####....", "....####....", "....####....", "..#.####.#..", "..#.####.#..", "..#..##..#..", "...#....#...", "....####....", ".....##.....", "....####...."];
+const ICON_LOOK: [&str; 12] = ["............", "...######...", "..########..", ".##.####.##.", ".#..####..#.", ".###....###.", ".########.#.", "..######.##.", "...####..#..", "......##.#..", ".......###..", "............"];
+
 /// A Minecraft-style stone block: black edge, light top-left, dark bottom-right.
 fn block(batch: &mut HudBatch, atlas: &HudAtlas, r: Rect, hover: bool, pressed: bool) {
     let body: Rgba = if hover { (122, 126, 150, 255) } else { (112, 112, 112, 255) };
@@ -910,8 +910,13 @@ fn tr(text: &str) -> String {
     let exact = match text {
         "Complex Voice Chat" => "Complex Voice Chat",
         "Players" => "Pemain",
-        "Back" => "Kembali",
         "Done" => "Selesai",
+        "who is here" => "siapa yang ada",
+        "talk together" => "ngobrol bareng",
+        "mic and sound" => "mic dan suara",
+        "how you talk" => "cara bicara",
+        "colours, size" => "warna, ukuran",
+        "SWITCHES" => "SAKLAR",
         "Talk with players near you, or make a group." => "Ngobrol dengan pemain di dekatmu, atau bikin grup.",
         "Press the V key in the game to talk." => "Tekan tombol V di game untuk bicara.",
         "Groups" => "Grup",
@@ -1283,21 +1288,34 @@ fn draw_widget(batch: &mut HudBatch, atlas: &HudAtlas, s: &mut State, w: &Widget
         }
         Kind::Tab { label: text, tab, lit, .. } => {
             let _ = lit;
+            let press = if hover { -1.0 } else { 0.0 };
+            let r = [r[0], r[1] + press, r[2], r[3]];
             block(batch, atlas, r, hover, false);
-            let sub = match tab {
-                Tab::Players => "who is here",
-                Tab::Groups => "talk together",
-                Tab::Audio => "mic and sound",
-                Tab::Talking => "how you talk",
-                _ => "colours, size",
+            let (sub, art, tint): (&str, &[&str; 12], Rgba) = match tab {
+                Tab::Players => ("who is here", &ICON_PLAYERS, (120, 220, 255, 255)),
+                Tab::Groups => ("talk together", &ICON_GROUP, (255, 200, 90, 255)),
+                Tab::Audio => ("mic and sound", &ICON_AUDIO, (120, 255, 140, 255)),
+                Tab::Talking => ("how you talk", &ICON_TALK, (255, 120, 120, 255)),
+                _ => ("colours, size", &ICON_LOOK, (200, 140, 255, 255)),
             };
+            let cell = if r[3] >= 80.0 { 3.0 } else { 2.0 };
+            let ox = (r[0] + (r[2] - 12.0 * cell) / 2.0).floor();
+            let oy = (r[1] + r[3] * 0.12).floor();
+            for (j, row) in art.iter().enumerate() {
+                for (i, ch) in row.chars().enumerate() {
+                    if ch == '#' {
+                        let (x, y) = (ox + i as f32 * cell, oy + j as f32 * cell);
+                        fill(batch, atlas, [x + 1.0, y + 1.0, cell, cell], (20, 20, 20, 255));
+                        fill(batch, atlas, [x, y, cell, cell], tint);
+                    }
+                }
+            }
             let title = fit(atlas, text, r[2] - 4.0);
             let tw = atlas.font.width(&title);
-            let mid = r[1] + r[3] / 2.0;
-            label(batch, atlas, &title, r[0] + (r[2] - tw) / 2.0, mid - 6.0, (255, 255, 255, 255), true);
-            let sub = fit(atlas, sub, (r[2] - 4.0) / 0.75);
+            label(batch, atlas, &title, r[0] + (r[2] - tw) / 2.0, r[1] + r[3] * 0.62, WHITE, true);
+            let sub = fit(atlas, &tr(sub), (r[2] - 4.0) / 0.75);
             let sw = atlas.font.width(&sub) * 0.75;
-            small(batch, atlas, &sub, r[0] + (r[2] - sw) / 2.0, mid + 6.0, (40, 40, 40, 255));
+            small(batch, atlas, &sub, r[0] + (r[2] - sw) / 2.0, r[1] + r[3] * 0.62 + 11.0, (45, 45, 45, 255));
         }
     }
 }
@@ -1332,36 +1350,78 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         fill(batch, atlas, [0.0, 0.0, w, h], (4, 6, 12, (140.0 * open) as u8));
         let p = f.panel;
         let start_panel = batch.vertices.len();
-        for k in 1..=3 {
-            let g = k as f32 * 2.0;
-            rounded(batch, atlas, [p[0] - g, p[1] - g + 3.0, p[2] + g * 2.0, p[3] + g * 2.0], (0, 0, 0, 24));
-        }
+        let front = s.tab == Tab::Home;
         let pa = prefs.opacity.clamp(0.5, 1.0);
-        framed(batch, atlas, p, alpha(panel_c, pa), alpha(mix(EDGE, accent, 0.25), 1.0));
-        // The accent line along the top, a shine sweeping across it.
-        let bar = [p[0] + 2.0, p[1] + 1.0, p[2] - 4.0, 2.0];
-        fill(batch, atlas, bar, accent);
-        if anim {
-            let sweep = (clock * 0.4).fract();
-            let sx = bar[0] - 30.0 + (bar[2] + 60.0) * sweep;
-            for k in 0..6 {
-                let a = 1.0 - (k as f32 - 2.5).abs() / 3.0;
-                let x0 = (sx + k as f32 * 5.0).max(bar[0]);
-                let x1 = (sx + k as f32 * 5.0 + 5.0).min(bar[0] + bar[2]);
-                fill(batch, atlas, [x0, bar[1], x1 - x0, 2.0], alpha(WHITE, a * 0.55));
+        let close = [p[0] + p[2] - 18.0, p[1] + 7.0, 13.0, 13.0];
+        if front {
+            // The front screen has no panel: the title, the help, the tiles, over the dimmed game.
+            let cx = p[0] + p[2] / 2.0;
+            let title = "Voice Chat";
+            let tw = atlas.font.width(title);
+            let tx = cx - tw / 2.0;
+            if s.view.transmitting && anim {
+                let b = 0.5 + 0.5 * (clock * 8.0).sin();
+                disc(batch, atlas, tx - 14.0, p[1] + 8.0, 8.0 + b * 2.0, alpha(GOOD, 0.2 + 0.1 * b));
             }
-        }
-        fill(batch, atlas, [p[0] + 1.0, p[1] + TOP, p[2] - 2.0, 1.0], EDGE);
-        // The header: the mic icon (breathing while talking), the title, the connection.
-        let (ix, iy) = (p[0] + 7.0, p[1] + 7.0);
-        if s.view.transmitting && anim {
-            let b = 0.5 + 0.5 * (clock * 8.0).sin();
-            disc(batch, atlas, ix + 8.0, iy + 8.0, 9.0 + b * 2.0, alpha(GOOD, 0.15 + 0.1 * b));
-        }
-        if !s.view.icon.is_empty() {
-            icon(batch, atlas, &s.view.icon.clone(), ix, iy, 1.0);
-        }
-        label(batch, atlas, "Complex Voice Chat", ix + 21.0, p[1] + 7.0, WHITE, true);
+            if !s.view.icon.is_empty() {
+                icon(batch, atlas, &s.view.icon.clone(), tx - 22.0, p[1] + 0.0, 1.0);
+            }
+            label(batch, atlas, title, tx, p[1] + 4.0, WHITE, true);
+            let by = "By nyxraa";
+            let bw = atlas.font.width(by) * 0.75;
+            small(batch, atlas, by, cx - bw / 2.0, p[1] + 15.0, (170, 170, 170, 255));
+            let l1 = tr("Talk with players near you, or make a group.");
+            let l2 = tr("Press the V key in the game to talk.");
+            let w1 = atlas.font.width(&l1);
+            label(batch, atlas, &l1, cx - w1 / 2.0, p[1] + 26.0, (210, 210, 210, 255), true);
+            let w2 = atlas.font.width(&l2);
+            label(batch, atlas, &l2, cx - w2 / 2.0, p[1] + 36.0, (150, 150, 150, 255), true);
+            let chip = fit(atlas, &s.view.state, p[2] * 0.6);
+            let good = s.view.state_good;
+            let cw = atlas.font.width(&chip) * 0.75 + 10.0;
+            let pulse = if !good && anim { 0.6 + 0.4 * (clock * 4.0).sin().abs() } else { 1.0 };
+            let chip_c = if good { GOOD } else { WARN };
+            disc(batch, atlas, cx - cw / 2.0 + 2.0, p[1] + 52.0, 2.0, alpha(chip_c, pulse));
+            small(batch, atlas, &chip, cx - cw / 2.0 + 7.0, p[1] + 49.5, chip_c);
+        } else {
+            for k in 1..=3 {
+                let g = k as f32 * 2.0;
+                rounded(batch, atlas, [p[0] - g, p[1] - g + 3.0, p[2] + g * 2.0, p[3] + g * 2.0], (0, 0, 0, 24));
+            }
+            // A Minecraft-style window: black edge, a light rim, dirt inside.
+            fill(batch, atlas, p, (0, 0, 0, 255));
+            fill(batch, atlas, [p[0] + 1.0, p[1] + 1.0, p[2] - 2.0, p[3] - 2.0], (96, 96, 96, 255));
+            let inner = [p[0] + 2.0, p[1] + 2.0, p[2] - 4.0, p[3] - 4.0];
+            fill(batch, atlas, inner, (30, 26, 22, (255.0 * pa) as u8));
+            let mut ty = inner[1];
+            let mut row = 0u32;
+            while ty < inner[1] + inner[3] {
+                let mut tx = inner[0];
+                let mut col = 0u32;
+                while tx < inner[0] + inner[2] {
+                    let h = (row.wrapping_mul(7919) ^ col.wrapping_mul(104729)).wrapping_mul(2654435761) >> 28;
+                    let v = 34 + h as u8 * 2;
+                    let w = (inner[0] + inner[2] - tx).min(6.0);
+                    let hh = (inner[1] + inner[3] - ty).min(6.0);
+                    fill(batch, atlas, [tx, ty, w, hh], (v, v - v / 6, v - v / 3, (255.0 * pa) as u8));
+                    tx += 6.0;
+                    col += 1;
+                }
+                ty += 6.0;
+                row += 1;
+            }
+            // The title band, with separators like Minecraft's option lists.
+            fill(batch, atlas, [p[0] + 2.0, p[1] + TOP - 1.0, p[2] - 4.0, 1.0], (0, 0, 0, 255));
+            fill(batch, atlas, [p[0] + 2.0, p[1] + TOP, p[2] - 4.0, 1.0], (96, 96, 96, 255));
+            let (ix, iy) = (p[0] + 7.0, p[1] + 7.0);
+            if s.view.transmitting && anim {
+                let b = 0.5 + 0.5 * (clock * 8.0).sin();
+                disc(batch, atlas, ix + 8.0, iy + 8.0, 9.0 + b * 2.0, alpha(GOOD, 0.15 + 0.1 * b));
+            }
+            if !s.view.icon.is_empty() {
+                icon(batch, atlas, &s.view.icon.clone(), ix, iy, 1.0);
+            }
+            label(batch, atlas, "Complex Voice Chat", ix + 21.0, p[1] + 7.0, WHITE, true);
         let sub = match s.tab {
             Tab::Home => "Voice chat",
             Tab::Players => "Players",
@@ -1374,20 +1434,20 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
             Tab::Talking => "Talking",
             Tab::Look => "Customize",
         };
-        small(batch, atlas, sub, ix + 21.0, p[1] + 17.0, FAINT);
-        // The close button and the connection chip.
-        let close = [p[0] + p[2] - 18.0, p[1] + 7.0, 13.0, 13.0];
-        let ch = inside(close, cursor);
-        rounded(batch, atlas, close, if ch { alpha(BAD, 0.6) } else { BUTTON });
-        centred(batch, atlas, "x", [close[0], close[1] - 1.0, close[2], close[3]], WHITE);
-        let chip = fit(atlas, &s.view.state, p[2] * 0.4);
-        let cw = atlas.font.width(&chip) + 14.0;
-        let cr = [close[0] - cw - 5.0, p[1] + 7.0, cw, 13.0];
-        let good = s.view.state_good;
-        let pulse = if !good && anim { 0.6 + 0.4 * (clock * 4.0).sin().abs() } else { 1.0 };
-        rounded(batch, atlas, cr, if good { (92, 230, 138, 36) } else { (255, 206, 92, 30) });
-        disc(batch, atlas, cr[0] + 6.0, cr[1] + 6.5, 2.0, alpha(if good { GOOD } else { WARN }, pulse));
-        label(batch, atlas, &chip, cr[0] + 10.0, cr[1] + 3.0, if good { GOOD } else { WARN }, true);
+            small(batch, atlas, sub, ix + 21.0, p[1] + 17.0, (190, 190, 190, 255));
+            // The close button and the connection chip.
+            let ch = inside(close, cursor);
+            block(batch, atlas, close, ch, false);
+            centred(batch, atlas, "x", [close[0], close[1] - 1.0, close[2], close[3]], WHITE);
+            let chip = fit(atlas, &s.view.state, p[2] * 0.4);
+            let cw = atlas.font.width(&chip) + 14.0;
+            let cr = [close[0] - cw - 5.0, p[1] + 7.0, cw, 13.0];
+            let good = s.view.state_good;
+            let pulse = if !good && anim { 0.6 + 0.4 * (clock * 4.0).sin().abs() } else { 1.0 };
+            fill(batch, atlas, cr, (0, 0, 0, 200));
+            disc(batch, atlas, cr[0] + 6.0, cr[1] + 6.5, 2.0, alpha(if good { GOOD } else { WARN }, pulse));
+            label(batch, atlas, &chip, cr[0] + 10.0, cr[1] + 3.0, if good { GOOD } else { WARN }, true);
+        }
 
         // The foot strip.
         for wd in &side {
@@ -1562,7 +1622,7 @@ pub fn click(x: f32, y: f32, size: (f32, f32), drag: bool) {
         }
         s.dragging = None;
         let p = f.panel;
-        if inside([p[0] + p[2] - 18.0, p[1] + 7.0, 13.0, 13.0], (x, y)) {
+        if s.tab != Tab::Home && inside([p[0] + p[2] - 18.0, p[1] + 7.0, 13.0, 13.0], (x, y)) {
             s.done = true;
             return;
         }

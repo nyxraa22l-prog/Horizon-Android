@@ -4658,6 +4658,11 @@ impl OptionsUi {
         if self.resource_error.is_some() {
             return;
         }
+        if voicechat_menu::shows(self) {
+            // A finger dragging on the voice chat menu scrolls its page.
+            voicechat_menu::wheel(amount);
+            return;
+        }
         if let Some(level) = Self::graphics_level(self.page()) {
             self.graphics.scroll(level, s, size.1, amount);
             return;
