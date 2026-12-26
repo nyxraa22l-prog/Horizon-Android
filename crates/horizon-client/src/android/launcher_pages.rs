@@ -202,7 +202,7 @@ impl AnimState {
             self.last_page = page;
             self.last_category = category;
             self.page_fade = 0.0;
-            self.page_slide = 18.0;
+            self.page_slide = 30.0;
         }
         if modal_changed && has_modal {
             self.modal_anim = 0.0;
@@ -243,7 +243,7 @@ impl AnimState {
         if !horizon_client::ui_theme::motion::reduced_motion() {
             self.last_tick = std::time::Instant::now();
             self.page_fade = 0.0;
-            self.page_slide = 18.0;
+            self.page_slide = 30.0;
         }
     }
 
@@ -554,7 +554,13 @@ pub(super) fn button(
 ) {
     let [x, y, w, h] = rect;
     let radius = (h * 0.22).clamp(6.0, 10.0);
+    // Depth: a soft shadow under the button, a lit top edge and a darker bottom edge.
+    let shade = color::hex(0x000000, 255);
+    ui.rounded(x + 1.0, y + 3.0, w - 2.0, h, radius, color::with_alpha(shade, 0.20));
     glass(ui, x, y, w, h, radius, accent.then(my3_accent));
+    if h >= 20.0 && w > radius * 2.0 + 4.0 {
+        ui.rounded(x + radius * 0.7, y + h - 2.5, w - radius * 1.4, 1.5, 0.75, color::with_alpha(shade, 0.30));
+    }
     let padding = (w * 0.055).clamp(4.0, 9.0);
     let avail_w = (w - 2.0 * padding).max(16.0);
     let mut font = if w < 90.0 {
@@ -660,11 +666,12 @@ fn draw_setting_grid<'a>(
     card_h: f32,
     allow_two: bool,
 ) -> f32 {
-    let two = allow_two && content_w >= 560.0;
+    // Simpler settings: one column unless the screen is really wide, with more empty space.
+    let two = allow_two && content_w >= 760.0;
     let gap = 10.0;
     let half_w = (content_w - gap) * 0.5;
     let cell_h = 54.0;
-    let cell_step = 60.0;
+    let cell_step = 68.0;
     let mut cy = 0.0f32;
     let mut col = 0usize;
     for (title, sub, ctrl) in rows {
@@ -682,7 +689,7 @@ fn draw_setting_grid<'a>(
                     ctrl, false,
                 );
             }
-            cy += step_y;
+            cy += step_y + 6.0;
         } else {
             let x = content_x + col as f32 * (half_w + gap);
             let y = top + cy - scroll;
@@ -764,6 +771,8 @@ fn draw_setting_card(
             | SettingControl::Button(_, _, true)
             | SettingControl::TextField { active: true, .. }
     );
+    // Floating card: a soft shadow under it and a bright thin edge on top.
+    ui.rounded(x + 2.0, y + 4.0, w - 4.0, (h - 2.0).max(24.0), 8.0, color::with_alpha(color::hex(0x000000, 255), 0.16));
     ui.rounded(
         x,
         y + 1.0,
@@ -785,6 +794,9 @@ fn draw_setting_card(
         2.0,
         my3_card_border(),
     );
+    if h >= 30.0 {
+        ui.rounded(x + 8.0, y + 2.0, w - 16.0, 1.0, 0.5, color::with_alpha(color::hex(0xFFFFFF, 255), 0.22));
+    }
     if is_active_card {
         ui.rounded(
             x + 4.0,
@@ -4692,11 +4704,24 @@ impl Launcher {
             horizon_client::hud::rgba(6, 5, 12, alpha),
         );
 
-        let scale_in = 0.94 + 0.06 * self.anim.modal_anim.clamp(0.0, 1.0);
+        let pop = horizon_client::ui_theme::motion::spring_expressive_spatial(self.anim.modal_anim.clamp(0.0, 1.0));
+        let scale_in = 0.88 + 0.12 * pop;
         let mw = ((w - 44.0).min(640.0) * scale_in).max(280.0);
         let mh = ((h - 36.0).min(385.0) * scale_in).max(230.0);
         let mx = (w - mw) * 0.5;
         let my = (h - mh) * 0.5;
+        // A deep shadow behind the window, so it floats above the dimmed screen.
+        for k in 1..=5 {
+            let g = k as f32 * 3.0;
+            ui.rounded(
+                mx - g,
+                my - g + 10.0,
+                mw + g * 2.0,
+                mh + g * 2.0,
+                16.0 + g,
+                horizon_client::hud::rgba(0, 0, 0, 14),
+            );
+        }
 
         ui.rounded(mx, my, mw, mh, 16.0, color::with_alpha(my3_surface(), 0.80));
         glass(ui, mx, my, mw, mh, 16.0, None);
