@@ -53,6 +53,8 @@ struct State {
     resource_source: String,
     editor: HandEditor,
     hand_editor_open: bool,
+    editor_tab: u8,
+    editor_codes: Vec<usize>,
     last_slider: Option<String>,
 }
 #[derive(Clone, Debug)]
@@ -711,7 +713,7 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
         buttons.push("Hand Editor".into());
         return;
     }
-    buttons.push("Back to Punchy settings".into());
+    buttons.push("Kembali ke menu Punchy".into());
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         load(game, &mut state);
@@ -734,34 +736,43 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
         let target = state.editor.selected_target.clone();
         let scope = state.editor.selected_scope.clone();
         let selector = if scope == "item" { item.as_str() } else { state.editor.selected_selector.as_str() };
-        buttons.push(format!("Hand · {}", if hand == 0 { "Main hand" } else { "Off hand" }));
-        buttons.push(format!("Edit · {}", match target.as_str() { "arm" => "Arm", "line" => "Line", _ => "Item" }));
-        buttons.push(format!("Applies to · {}", match state.editor.selected_scope.as_str() { "tag" => "Tag", "group" => "Group", "all" => "All", _ => "Item" }));
-        buttons.push("Previous selector".into());
-        buttons.push("Next selector".into());
-        buttons.push("Mirror selected pose to other hand".into());
-        buttons.push("Reset selected pose".into());
-        let profile_name = state.editor.profiles.get(state.editor.profile_index).and_then(|v|v.get("name")).and_then(|v|v.as_str()).unwrap_or("none");
-        buttons.push(format!("Save new Hand Editor profile · current: {profile_name}"));
-        buttons.push("Load next Hand Editor profile".into());
-        buttons.push("Delete selected Hand Editor profile".into());
-        buttons.push(format!("Undo · {} available", state.editor.undo.len()));
-        buttons.push(format!("Redo · {} available", state.editor.redo.len()));
-        buttons.push("Create group / add held item to selected group".into());
-        buttons.push("Delete selected custom group".into());
-        buttons.push("Export Hand Editor data to hand_editor_export.json".into());
-        buttons.push("Import Hand Editor data from hand_editor_import.json".into());
-        buttons.push(format!("Resource source: {}", state.resource_source));
-        buttons.push(state.error.clone().unwrap_or_else(||state.status.clone()));
-        buttons.push(format!("Held item: {item}"));
-        buttons.push(format!("Selected {scope}: {}", if selector.is_empty() { "none" } else { selector }));
-        buttons.push(format!("Profile: {profile_name}"));
-        if scope == "tag" || scope == "group" {
-            for choice in choices {
-                let marker = if choice == state.editor.selected_selector { "●" } else { "○" };
-                buttons.push(format!("{marker} {choice}"));
+        let tab = state.editor_tab.min(3);
+        let mut shown: Vec<(String, usize)> = Vec::new();
+        shown.push((format!("Tangan: {}", if hand == 0 { "Utama" } else { "Satunya" }), 3));
+        shown.push((format!("Bagian: {}", match target.as_str() { "arm" => "Lengan", "line" => "Garis", _ => "Item" }), 4));
+        shown.push((format!("Tab: {}", ["Posisi", "Putar", "Ukuran", "Lanjutan"][tab as usize]), 1000));
+        shown.push(("Salin pose ke tangan satunya".into(), 28));
+        shown.push(("Reset pose ini".into(), 29));
+        shown.push((format!("Urungkan · {}", state.editor.undo.len()), 33));
+        shown.push((format!("Ulangi · {}", state.editor.redo.len()), 34));
+        if tab == 1 && target == "arm" && scope != "all" {
+            shown.push(("Putar belum ada untuk Lengan. Pilih Bagian: Item.".into(), 43));
+        }
+        if tab == 3 {
+            let profile_name = state.editor.profiles.get(state.editor.profile_index).and_then(|v|v.get("name")).and_then(|v|v.as_str()).unwrap_or("none");
+            shown.push((format!("Berlaku untuk: {}", match state.editor.selected_scope.as_str() { "tag" => "Tag", "group" => "Grup", "all" => "Semua", _ => "Item" }), 5));
+            shown.push(("Pilihan sebelumnya".into(), 6));
+            shown.push(("Pilihan berikutnya".into(), 7));
+            shown.push((format!("Simpan profil baru · sekarang: {profile_name}"), 30));
+            shown.push(("Muat profil berikutnya".into(), 31));
+            shown.push(("Hapus profil terpilih".into(), 32));
+            shown.push(("Buat grup / tambah item yang dipegang".into(), 35));
+            shown.push(("Hapus grup terpilih".into(), 36));
+            shown.push(("Ekspor data ke hand_editor_export.json".into(), 37));
+            shown.push(("Impor data dari hand_editor_import.json".into(), 38));
+            shown.push((format!("Sumber resource: {}", state.resource_source), 43));
+            shown.push((format!("Item dipegang: {item}"), 43));
+            shown.push((format!("Terpilih {scope}: {}", if selector.is_empty() { "tidak ada" } else { selector }), 43));
+            if scope == "tag" || scope == "group" {
+                for (index, choice) in choices.iter().enumerate() {
+                    let marker = if *choice == state.editor.selected_selector { "●" } else { "○" };
+                    shown.push((format!("{marker} {choice}"), 44 + index));
+                }
             }
         }
+        shown.push((state.error.clone().unwrap_or_else(||state.status.clone()), 43));
+        state.editor_codes = shown.iter().map(|(_, code)| *code).collect();
+        buttons.extend(shown.into_iter().map(|(label, _)| label));
     });
 }
 
@@ -805,7 +816,7 @@ pub(super) fn settings_sliders(
             return;
         }
         let transform = editor_scope_transform(&state, &item, left, &target, &scope, selector);
-        for field in editor_fields(&target, &scope) {
+        for field in editor_fields(&target, &scope).into_iter().filter(|f| field_tab(f.section) == state.editor_tab.min(3)) {
             let current = transform_component(&transform, field.key)
                 .clamp(field.minimum, field.maximum);
             let value = ((current - field.minimum) / (field.maximum - field.minimum))
@@ -838,11 +849,15 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
         STATE.with(|cell| cell.borrow_mut().hand_editor_open = false);
         return;
     }
-    let button = match button {
-        1..=5 => button + 2,
-        6.. => button + 22,
-        _ => return,
-    };
+    let code = STATE.with(|cell| cell.borrow().editor_codes.get(button - 1).copied());
+    let Some(button) = code else { return };
+    if button == 1000 {
+        STATE.with(|cell| {
+            let mut state = cell.borrow_mut();
+            state.editor_tab = (state.editor_tab + 1) % 4;
+        });
+        return;
+    }
     STATE.with(|cell| {
             let mut state = cell.borrow_mut();
             load(game,&mut state);
@@ -1029,20 +1044,20 @@ struct EditorField {
 
 fn editor_fields(target: &str, scope: &str) -> Vec<EditorField> {
     let position = [
-        EditorField { key: "offX", label: "Offset X", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
-        EditorField { key: "offY", label: "Offset Y", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
-        EditorField { key: "offZ", label: "Offset Z", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
+        EditorField { key: "offX", label: "Geser kiri-kanan", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
+        EditorField { key: "offY", label: "Geser atas-bawah", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
+        EditorField { key: "offZ", label: "Geser maju-mundur", section: "Position", minimum: -2.0, maximum: 2.0, step: 0.005, precision: 3 },
     ];
     let rotation = [
-        EditorField { key: "rotX", label: "Rotation X", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
-        EditorField { key: "rotY", label: "Rotation Y", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
-        EditorField { key: "rotZ", label: "Rotation Z", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
+        EditorField { key: "rotX", label: "Putar atas-bawah", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
+        EditorField { key: "rotY", label: "Putar kiri-kanan", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
+        EditorField { key: "rotZ", label: "Putar miring", section: "Rotation", minimum: -180.0, maximum: 180.0, step: 0.5, precision: 1 },
     ];
-    let scale = EditorField { key: "scale", label: "Scale", section: "Size", minimum: 0.1, maximum: 3.0, step: 0.01, precision: 2 };
+    let scale = EditorField { key: "scale", label: "Ukuran", section: "Size", minimum: 0.1, maximum: 3.0, step: 0.01, precision: 2 };
     let pivot = [
-        EditorField { key: "pivotX", label: "Pivot X", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
-        EditorField { key: "pivotY", label: "Pivot Y", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
-        EditorField { key: "pivotZ", label: "Pivot Z", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
+        EditorField { key: "pivotX", label: "Titik putar kiri-kanan", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
+        EditorField { key: "pivotY", label: "Titik putar atas-bawah", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
+        EditorField { key: "pivotZ", label: "Titik putar maju-mundur", section: "Pivot", minimum: -1.0, maximum: 1.0, step: 0.005, precision: 3 },
     ];
     if target == "line" {
         let position = position.map(|field| EditorField { minimum: -32.0, maximum: 32.0, step: 0.05, precision: 2, ..field });
@@ -1061,6 +1076,15 @@ fn editor_fields(target: &str, scope: &str) -> Vec<EditorField> {
     position.into_iter().chain(rotation).chain([scale]).chain(pivot).collect()
 }
 
+fn field_tab(section: &str) -> u8 {
+    match section {
+        "Position" => 0,
+        "Rotation" => 1,
+        "Size" => 2,
+        _ => 3,
+    }
+}
+
 pub(super) fn slider(game: &Game<'_>, slider: usize, normalized: f32, finished: bool) {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -1075,7 +1099,8 @@ pub(super) fn slider(game: &Game<'_>, slider: usize, normalized: f32, finished: 
             if finished { state.last_slider = None; }
             return;
         }
-        let fields = editor_fields(&target, &scope);
+        let tab = state.editor_tab.min(3);
+        let fields: Vec<EditorField> = editor_fields(&target, &scope).into_iter().filter(|f| field_tab(f.section) == tab).collect();
         let Some(field) = fields.get(slider).copied() else {
             if finished { state.last_slider = None; }
             return;

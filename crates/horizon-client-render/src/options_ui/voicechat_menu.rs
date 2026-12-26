@@ -32,20 +32,15 @@ type Rgba = (u8, u8, u8, u8);
 const EDGE: Rgba = (255, 255, 255, 28);
 const BUTTON: Rgba = (255, 255, 255, 16);
 const BUTTON_HOVER: Rgba = (255, 255, 255, 36);
-const TRACK: Rgba = (0, 0, 0, 140);
-const TRACK_OFF: Rgba = (62, 66, 76, 255);
-const FIELD: Rgba = (0, 0, 0, 150);
 const GOOD: Rgba = (92, 230, 138, 255);
 const BAD: Rgba = (255, 96, 96, 255);
 const WARN: Rgba = (255, 206, 92, 255);
 const WHITE: Rgba = (255, 255, 255, 255);
 const DIM: Rgba = (165, 172, 186, 255);
 const FAINT: Rgba = (100, 107, 120, 255);
-const SHADOW: Rgba = (0, 0, 0, 90);
 
 /// The panel's height of header, sidebar width, a row, the gaps.
 const TOP: f32 = 28.0;
-const SIDE: f32 = 92.0;
 const ROW: f32 = 20.0;
 const GAP: f32 = 4.0;
 const PAD: f32 = 8.0;
@@ -215,7 +210,9 @@ pub enum Action {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tab {
+    /// The front screen: logo, a line of help, five big buttons.
     #[default]
+    Home,
     Players,
     Groups,
     Audio,
@@ -278,6 +275,8 @@ enum Act {
     Join(u128, bool),
     /// Create the group / join with the password typed.
     Submit,
+    /// Close the menu ("Done").
+    Close,
 }
 
 #[derive(Clone, Debug)]
@@ -339,10 +338,8 @@ struct State {
     fields: HashMap<Field, String>,
     focus: Option<Field>,
     create_kind: u8,
-    /// The sidebar highlight's place (tab units), gliding.
-    side_at: Option<f32>,
+    /// How lit each widget is under the pointer, easing.
     glow: HashMap<u64, f32>,
-    knobs: HashMap<u64, f32>,
     ripples: Vec<Ripple>,
 }
 
@@ -365,7 +362,6 @@ pub fn open() {
         s.drawn = None;
         s.done = false;
         s.focus = None;
-        s.side_at = None;
         s.ripples.clear();
         // Back on the page it was left on, unless that was a sub-page.
         s.tab = s.tab.home();
@@ -487,8 +483,9 @@ fn frame(w: f32, h: f32, size: u8) -> Frame {
     let pw = mw.min(w - 12.0).max(260.0);
     let ph = mh.min(h - 12.0).max(160.0);
     let panel = [((w - pw) / 2.0).floor(), ((h - ph) / 2.0).floor(), pw, ph];
-    let side = [panel[0] + 4.0, panel[1] + TOP + 4.0, SIDE - 6.0, ph - TOP - 8.0];
-    let content = [panel[0] + SIDE + 4.0, panel[1] + TOP + 6.0, pw - SIDE - 4.0 - PAD, ph - TOP - 12.0];
+    // The foot (Back / Done and the switches) is a strip along the bottom.
+    let side = [panel[0] + PAD, panel[1] + ph - ROW - 7.0, pw - 2.0 * PAD, ROW];
+    let content = [panel[0] + PAD, panel[1] + TOP + 6.0, pw - 2.0 * PAD, ph - TOP - ROW - 20.0];
     Frame { panel, side, content }
 }
 
@@ -566,30 +563,34 @@ fn input(s: &State, field: Field, placeholder: &str, secret: bool) -> Kind {
     }
 }
 
-/// The sidebar: the pages, then the two switches at its foot.
+/// The foot strip: on the front screen the two switches and "Done"; on a page, "Back".
 fn sidebar(s: &State, f: &Frame) -> Vec<Widget> {
     let v = &s.view;
     let r = f.side;
     let mut out = Vec::new();
-    let home = s.tab.home();
-    for (k, (tab, label)) in SIDEBAR.iter().enumerate() {
+    if s.tab == Tab::Home {
+        let cw = ((r[2] - 2.0 * GAP) / 3.0).floor();
         out.push(Widget {
-            id: 900 + k as u64,
-            rect: [r[0], r[1] + k as f32 * (ROW + 2.0), r[2], ROW],
-            kind: Kind::Tab { label: (*label).to_owned(), lit: home == *tab, tab: *tab },
+            id: 950,
+            rect: [r[0], r[1], cw, r[3]],
+            kind: Kind::Toggle { label: "Microphone".into(), on: !v.muted, act: Act::Do(Action::Mute) },
         });
+        out.push(Widget {
+            id: 951,
+            rect: [r[0] + cw + GAP, r[1], cw, r[3]],
+            kind: Kind::Toggle { label: "Voice chat".into(), on: !v.disabled, act: Act::Do(Action::Disable) },
+        });
+        let x = r[0] + 2.0 * (cw + GAP);
+        out.push(Widget { id: 952, rect: [x, r[1], r[0] + r[2] - x, r[3]], kind: button("Done", Act::Close) });
+    } else {
+        let back = match s.tab {
+            Tab::Microphones | Tab::Speakers => Tab::Audio,
+            Tab::Create | Tab::Password(_) => Tab::Groups,
+            _ => Tab::Home,
+        };
+        let w = (r[2] * 0.5).floor();
+        out.push(Widget { id: 953, rect: [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]], kind: button("Back", Act::Go(back)) });
     }
-    let foot = r[1] + r[3] - 2.0 * (ROW + 2.0) - 10.0;
-    out.push(Widget {
-        id: 950,
-        rect: [r[0], foot, r[2], ROW],
-        kind: Kind::Toggle { label: "Microphone".into(), on: !v.muted, act: Act::Do(Action::Mute) },
-    });
-    out.push(Widget {
-        id: 951,
-        rect: [r[0], foot + ROW + 2.0, r[2], ROW],
-        kind: Kind::Toggle { label: "Voice chat".into(), on: !v.disabled, act: Act::Do(Action::Disable) },
-    });
     out
 }
 
@@ -599,6 +600,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
     let c = f.content;
     let top = c[1] - scroll;
     let salt = match s.tab {
+        Tab::Home => 10,
         Tab::Players => 1,
         Tab::Groups => 2,
         Tab::Audio => 3,
@@ -612,6 +614,18 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
     let mut col = Column { x: c[0], w: c[2] - 4.0, y: top, salt, out: Vec::new() };
     let full = col.w;
     match s.tab {
+        Tab::Home => {
+            col.y += 2.0;
+            col.text("Talk with players near you, or make a group.", DIM);
+            col.text("Press the V key in the game to talk.", FAINT);
+            col.y += 6.0;
+            let tiles: Vec<Kind> = SIDEBAR
+                .iter()
+                .map(|(tab, label)| Kind::Tab { label: (*label).to_owned(), lit: false, tab: *tab })
+                .collect();
+            let h = (c[3] - (col.y - top) - 4.0).clamp(44.0, 80.0);
+            col.row(h, tiles);
+        }
         Tab::Players => {
             col.put(FIELD_H, input(s, Field::Search, "Search players...", false));
             if let Some(p) = &v.problem {
@@ -845,6 +859,31 @@ fn framed(batch: &mut HudBatch, atlas: &HudAtlas, r: Rect, inner: Rgba, edge: Rg
     rounded(batch, atlas, [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], inner);
 }
 
+/// A Minecraft-style stone block: black edge, light top-left, dark bottom-right.
+fn block(batch: &mut HudBatch, atlas: &HudAtlas, r: Rect, hover: bool, pressed: bool) {
+    let body: Rgba = if hover { (122, 126, 150, 255) } else { (112, 112, 112, 255) };
+    fill(batch, atlas, r, (0, 0, 0, 255));
+    let i = [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0];
+    fill(batch, atlas, i, body);
+    let (hi, lo): (Rgba, Rgba) = if pressed { ((70, 70, 70, 255), (160, 160, 160, 255)) } else { ((170, 170, 170, 255), (62, 62, 62, 255)) };
+    fill(batch, atlas, [i[0], i[1], i[2], 1.0], hi);
+    fill(batch, atlas, [i[0], i[1], 1.0, i[3]], hi);
+    fill(batch, atlas, [i[0], i[1] + i[3] - 1.0, i[2], 1.0], lo);
+    fill(batch, atlas, [i[0] + i[2] - 1.0, i[1], 1.0, i[3]], lo);
+    if hover {
+        fill(batch, atlas, [r[0], r[1], r[2], 1.0], WHITE);
+        fill(batch, atlas, [r[0], r[1] + r[3] - 1.0, r[2], 1.0], WHITE);
+        fill(batch, atlas, [r[0], r[1], 1.0, r[3]], WHITE);
+        fill(batch, atlas, [r[0] + r[2] - 1.0, r[1], 1.0, r[3]], WHITE);
+    }
+}
+
+/// A dark Minecraft-style bar (slider track, text box).
+fn dark_bar(batch: &mut HudBatch, atlas: &HudAtlas, r: Rect, edge: Rgba) {
+    fill(batch, atlas, r, edge);
+    fill(batch, atlas, [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, r[3] - 2.0], (0, 0, 0, 255));
+}
+
 fn disc(batch: &mut HudBatch, atlas: &HudAtlas, cx: f32, cy: f32, radius: f32, c: Rgba) {
     let rows = radius.ceil() as i32;
     for k in -rows..rows {
@@ -871,6 +910,10 @@ fn tr(text: &str) -> String {
     let exact = match text {
         "Complex Voice Chat" => "Complex Voice Chat",
         "Players" => "Pemain",
+        "Back" => "Kembali",
+        "Done" => "Selesai",
+        "Talk with players near you, or make a group." => "Ngobrol dengan pemain di dekatmu, atau bikin grup.",
+        "Press the V key in the game to talk." => "Tekan tombol V di game untuk bicara.",
         "Groups" => "Grup",
         "Audio" => "Audio",
         "Talking" => "Bicara",
@@ -1098,75 +1141,34 @@ fn draw_widget(batch: &mut HudBatch, atlas: &HudAtlas, s: &mut State, w: &Widget
     match &w.kind {
         Kind::Button { label: text, lit, primary, .. } => {
             let on = *lit == Some(true);
-            let base = if *primary && on {
-                alpha(accent, 0.35)
-            } else if *primary {
-                alpha(accent, 0.18)
-            } else if on {
-                alpha(accent, 0.28)
-            } else {
-                BUTTON
-            };
-            let lift = -glow;
-            let r = [r[0], r[1] + lift, r[2], r[3]];
-            framed(batch, atlas, r, mix(base, mix(base, WHITE, 0.25), glow), mix(EDGE, alpha(accent, 0.8), glow.max(if on { 0.5 } else { 0.0 })));
+            block(batch, atlas, r, hover, false);
             if on {
-                fill(batch, atlas, [r[0] + 4.0, r[1] + r[3] - 3.0, r[2] - 8.0, 1.0], accent);
+                fill(batch, atlas, [r[0] + 3.0, r[1] + r[3] - 3.0, r[2] - 6.0, 1.0], GOOD);
             }
-            centred(batch, atlas, text, r, if on || *primary { WHITE } else { mix(DIM, WHITE, 0.5 + glow * 0.5) });
+            let c = if on || *primary { (255, 255, 160, 255) } else { (235, 235, 235, 255) };
+            centred(batch, atlas, text, r, c);
         }
         Kind::Toggle { label: text, on, .. } => {
-            let k = {
-                let knob = s.knobs.entry(w.id).or_insert(if *on { 1.0 } else { 0.0 });
-                if look.animations {
-                    approach(knob, if *on { 1.0 } else { 0.0 }, 18.0, look.dt);
-                } else {
-                    *knob = if *on { 1.0 } else { 0.0 };
-                }
-                *knob
-            };
-            framed(batch, atlas, r, mix(BUTTON, BUTTON_HOVER, glow), mix(EDGE, alpha(accent, 0.6), glow));
-            let room = r[2] - 40.0;
-            label(batch, atlas, &fit(atlas, text, room), r[0] + 6.0, r[1] + (r[3] - 8.0) / 2.0, mix(DIM, WHITE, k), true);
-            let track = [r[0] + r[2] - 28.0, r[1] + (r[3] - 10.0) / 2.0, 22.0, 10.0];
-            if k > 0.0 {
-                rounded(batch, atlas, [track[0] - 2.0, track[1] - 2.0, track[2] + 4.0, track[3] + 4.0], alpha(accent, 0.2 * k));
-            }
-            rounded(batch, atlas, track, mix(TRACK_OFF, accent, k));
-            // The knob squashes a little mid-slide.
-            let squash = 1.0 + (k * std::f32::consts::PI).sin() * 0.35;
-            let kw = 8.0 * squash;
-            let kx = track[0] + 1.0 + k * (track[2] - 2.0 - kw);
-            rounded(batch, atlas, [kx, track[1] + 2.0, kw, 8.0], SHADOW);
-            rounded(batch, atlas, [kx, track[1] + 1.0, kw, 8.0], WHITE);
+            block(batch, atlas, r, hover, false);
+            let word = if *on { "ON" } else { "OFF" };
+            let shown = fit(atlas, &format!("{text}: {word}"), r[2] - 6.0);
+            let c = if *on { (150, 255, 150, 255) } else { (255, 150, 150, 255) };
+            centred(batch, atlas, &shown, r, c);
         }
         Kind::Slider { id, label: text, value, min, max, text: shown, meter } => {
-            let (track, caption) = if text.is_empty() {
-                (r, None)
-            } else {
-                let lw = (r[2] * 0.36).floor().min(96.0);
-                ([r[0] + lw, r[1] + 4.0, r[2] - lw, r[3] - 8.0], Some(lw))
-            };
-            if let Some(lw) = caption {
-                label(batch, atlas, &fit(atlas, text, lw - 4.0), r[0], r[1] + (r[3] - 8.0) / 2.0, DIM, true);
-            }
             let active = hover || s.dragging == Some(*id);
-            rounded(batch, atlas, track, TRACK);
+            let track = r;
             let t = ((value - min) / (max - min)).clamp(0.0, 1.0);
+            dark_bar(batch, atlas, track, if active { WHITE } else { (110, 110, 110, 255) });
             if let Some(m) = meter {
-                // The microphone's level, live; green past the activation level.
-                let c = if *m >= t { GOOD } else { alpha(GOOD, 0.45) };
+                let c = if *m >= t { (70, 220, 90, 255) } else { (40, 120, 60, 255) };
                 fill(batch, atlas, [track[0] + 1.0, track[1] + 1.0, (track[2] - 2.0) * m, track[3] - 2.0], c);
-            } else {
-                let inner = [track[0] + 1.0, track[1] + 1.0, (track[2] - 2.0) * t, track[3] - 2.0];
-                fill(batch, atlas, inner, alpha(accent, 0.45 + 0.2 * glow));
             }
-            let kx = track[0] + (track[2] - 4.0) * t;
-            if active {
-                rounded(batch, atlas, [kx - 2.0, track[1] - 3.0, 8.0, track[3] + 6.0], alpha(accent, 0.3));
-            }
-            fill(batch, atlas, [kx, track[1] - 1.0, 4.0, track[3] + 2.0], if active { WHITE } else { accent });
-            centred(batch, atlas, shown, track, WHITE);
+            let kw = 5.0;
+            let kx = track[0] + (track[2] - kw) * t;
+            block(batch, atlas, [kx, track[1], kw, track[3]], active, false);
+            let line = if text.is_empty() { shown.clone() } else { format!("{text}: {shown}") };
+            centred(batch, atlas, &fit(atlas, &line, track[2] - 12.0), track, (235, 235, 235, 255));
         }
         Kind::Text { text, color: c } => {
             label(batch, atlas, &fit(atlas, text, r[2]), r[0], r[1], *c, true);
@@ -1236,10 +1238,8 @@ fn draw_widget(batch: &mut HudBatch, atlas: &HudAtlas, s: &mut State, w: &Widget
         }
         Kind::Input { text, placeholder, secret, focused, .. } => {
             let f = if *focused { 1.0 } else { glow * 0.5 };
-            if *focused {
-                rounded(batch, atlas, [r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0], alpha(accent, 0.25));
-            }
-            framed(batch, atlas, r, FIELD, mix(EDGE, accent, f));
+            let _ = f;
+            dark_bar(batch, atlas, r, if *focused { WHITE } else { (160, 160, 160, 255) });
             let shown = if *secret { "*".repeat(text.chars().count()) } else { text.clone() };
             let room = r[2] - 10.0;
             if shown.is_empty() && !*focused {
@@ -1281,12 +1281,23 @@ fn draw_widget(batch: &mut HudBatch, atlas: &HudAtlas, s: &mut State, w: &Widget
             let tw = atlas.font.width(&t) * 0.75;
             small(batch, atlas, &t, r[0] + (r[2] - tw) / 2.0, r[1] + 17.0, if *lit { WHITE } else { DIM });
         }
-        Kind::Tab { label: text, lit, .. } => {
-            if !*lit && glow > 0.0 {
-                rounded(batch, atlas, r, alpha(WHITE, 0.06 * glow));
-            }
-            let x = r[0] + 8.0 + glow * 2.0;
-            label(batch, atlas, &fit(atlas, text, r[2] - 12.0), x, r[1] + (r[3] - 8.0) / 2.0, if *lit { WHITE } else { mix(DIM, WHITE, glow) }, true);
+        Kind::Tab { label: text, tab, lit, .. } => {
+            let _ = lit;
+            block(batch, atlas, r, hover, false);
+            let sub = match tab {
+                Tab::Players => "who is here",
+                Tab::Groups => "talk together",
+                Tab::Audio => "mic and sound",
+                Tab::Talking => "how you talk",
+                _ => "colours, size",
+            };
+            let title = fit(atlas, text, r[2] - 4.0);
+            let tw = atlas.font.width(&title);
+            let mid = r[1] + r[3] / 2.0;
+            label(batch, atlas, &title, r[0] + (r[2] - tw) / 2.0, mid - 6.0, (255, 255, 255, 255), true);
+            let sub = fit(atlas, sub, (r[2] - 4.0) / 0.75);
+            let sw = atlas.font.width(&sub) * 0.75;
+            small(batch, atlas, &sub, r[0] + (r[2] - sw) / 2.0, mid + 6.0, (40, 40, 40, 255));
         }
     }
 }
@@ -1341,9 +1352,6 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
             }
         }
         fill(batch, atlas, [p[0] + 1.0, p[1] + TOP, p[2] - 2.0, 1.0], EDGE);
-        // The sidebar's panel.
-        fill(batch, atlas, [p[0] + 1.0, p[1] + TOP + 1.0, SIDE - 2.0, p[3] - TOP - 2.0], (0, 0, 0, (70.0 * pa) as u8));
-
         // The header: the mic icon (breathing while talking), the title, the connection.
         let (ix, iy) = (p[0] + 7.0, p[1] + 7.0);
         if s.view.transmitting && anim {
@@ -1355,6 +1363,7 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         }
         label(batch, atlas, "Complex Voice Chat", ix + 21.0, p[1] + 7.0, WHITE, true);
         let sub = match s.tab {
+            Tab::Home => "Voice chat",
             Tab::Players => "Players",
             Tab::Groups => "Groups",
             Tab::Create => "Groups > New group",
@@ -1380,25 +1389,10 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
         disc(batch, atlas, cr[0] + 6.0, cr[1] + 6.5, 2.0, alpha(if good { GOOD } else { WARN }, pulse));
         label(batch, atlas, &chip, cr[0] + 10.0, cr[1] + 3.0, if good { GOOD } else { WARN }, true);
 
-        // The sidebar: the highlight glides to the page picked.
-        let home = s.tab.home();
-        let target = SIDEBAR.iter().position(|(t, _)| *t == home).unwrap_or(0) as f32;
-        let at = *s.side_at.get_or_insert(target);
-        let mut at2 = at;
-        if anim {
-            approach(&mut at2, target, 18.0, dt);
-        } else {
-            at2 = target;
-        }
-        s.side_at = Some(at2);
-        let hr = [f.side[0], f.side[1] + at2 * (ROW + 2.0), f.side[2], ROW];
-        rounded(batch, atlas, hr, alpha(accent, 0.2));
-        fill(batch, atlas, [hr[0], hr[1] + 4.0, 2.0, ROW - 8.0], accent);
+        // The foot strip.
         for wd in &side {
             draw_widget(batch, atlas, s, wd, cursor, &look);
         }
-        let hint = format!("{} / Esc closes", s.view.menu_key);
-        small(batch, atlas, &fit(atlas, &hint, (f.side[2] - 4.0) / 0.75), f.side[0] + 2.0, f.side[1] + f.side[3] - 6.0, FAINT);
 
         // The page, sliding in when it changes.
         let start_page = batch.vertices.len();
@@ -1651,6 +1645,7 @@ pub fn click(x: f32, y: f32, size: (f32, f32), drag: bool) {
                 }
             }
             Act::Submit => submit(s),
+            Act::Close => s.done = true,
         }
     });
 }
@@ -1702,17 +1697,14 @@ pub fn key(key: winit::keyboard::KeyCode) -> bool {
                     go(s, Tab::Groups);
                     true
                 }
-                _ => false,
+                Tab::Home => false,
+                _ => {
+                    go(s, Tab::Home);
+                    true
+                }
             },
             K::Enter | K::NumpadEnter => {
                 submit(s);
-                true
-            }
-            K::ArrowUp | K::ArrowDown => {
-                // Up and down move through the sidebar's pages.
-                let at = SIDEBAR.iter().position(|(t, _)| *t == s.tab.home()).unwrap_or(0);
-                let next = if key == K::ArrowUp { at.saturating_sub(1) } else { (at + 1).min(SIDEBAR.len() - 1) };
-                go(s, SIDEBAR[next].0);
                 true
             }
             _ => true,
@@ -1784,7 +1776,9 @@ mod tests {
         assert!(with_state(|s| s.tab == Tab::Audio));
         press(button_named("Microphone:"));
         assert!(key(winit::keyboard::KeyCode::Escape), "Escape goes back a page");
-        assert!(!key(winit::keyboard::KeyCode::Escape), "Escape on a sidebar page closes the menu");
+        assert!(key(winit::keyboard::KeyCode::Escape), "Escape on a page goes to the front screen");
+        assert!(with_state(|s| s.tab == Tab::Home));
+        assert!(!key(winit::keyboard::KeyCode::Escape), "Escape on the front screen closes the menu");
 
         // Groups: a locked one asks for the password; Enter joins with it.
         set_view(View {
@@ -1816,6 +1810,7 @@ mod tests {
         );
 
         // Customize: the red theme and the large size apply at once.
+        with_state(|s| go(s, Tab::Home));
         press(button_named("Customize"));
         press(|k| matches!(k, Kind::Theme { name, .. } if name == "red"));
         press(button_named("Large"));

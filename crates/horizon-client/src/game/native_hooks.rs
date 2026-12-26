@@ -11213,6 +11213,11 @@ impl Game<'_> {
             .installed
             .retain(|row| row.native.is_none() && !mods.iter().any(|m| m.id == row.id));
         for m in mods {
+            // A LumiNyx mod the player hasn't "downloaded" in the launcher
+            // stays out of the list.
+            if horizon_client_render::mod_list::hidden_in_game(&m.id, &self.settings.mods.enabled) {
+                continue;
+            }
             let mut buttons = Vec::new();
             self.native_settings(&m.id, &mut buttons);
             let page = NativePage {
