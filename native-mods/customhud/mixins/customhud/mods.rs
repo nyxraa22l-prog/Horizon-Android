@@ -2,7 +2,7 @@
 fn list_customhud(game: &crate::game::Game<'_>, mods: &mut Vec<NativeMod>) {
     use crate::game::customhud as hud;
     let lang = hud::Lang::from_code(&game.settings.language);
-    if !game.native_window() || !game.has_singleplayer_server() {
+    if !game.native_window() {
         return;
     }
     mods.push(NativeMod {

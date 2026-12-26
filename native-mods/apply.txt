@@ -1,4 +1,4 @@
 # The native mods compiled into the LumiNyx dev APK (android-dev.yml), one id a line or several separated by spaces.
 # Each is a folder of this directory, as it came, unchanged.
 # Left out: smartf3 (the launcher already has SmartF3) and eatinganimation (needs a newer item renderer).
-armorhud customhud freelook liteminer punchy
+armorhud customhud freecam freelook liteminer punchy

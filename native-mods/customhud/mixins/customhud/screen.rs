@@ -50,7 +50,6 @@ fn text_width(game: &Game<'_>, text: &str) -> i32 {
 pub(super) fn draw_hud(game: &mut Game<'_>, batch: &mut HudBatch) {
     if !game.native_on(hud::MOD_ID)
         || !game.native_window()
-        || !game.has_singleplayer_server()
     {
         return;
     }
@@ -145,7 +144,6 @@ pub(super) fn shift_boss_bars(game: &Game<'_>, batch: &mut HudBatch) {
     };
     if !game.native_on(hud::MOD_ID)
         || start > batch.vertices.len()
-        || !game.has_singleplayer_server()
     {
         return;
     }
@@ -159,7 +157,7 @@ pub(super) fn shift_boss_bars(game: &Game<'_>, batch: &mut HudBatch) {
 
 fn screen_open(game: &Game<'_>) -> bool {
     let open = hud::with_state(|| load(game), |s| s.screen.open);
-    if open && (!game.has_singleplayer_server() || game.screen != Screen::DialogWarning) {
+    if open && game.screen != Screen::DialogWarning {
         // Il gioco ha cambiato schermata (morte, disconnessione...): è chiusa
         hud::with_state(|| None, |s| {
             s.screen.open = false;

@@ -42,8 +42,8 @@ pub fn is_live_disabled(mod_id: &str) -> Option<bool> {
 /// Fixed native modules compiled into Android APKs, all opt-in.
 /// The LumiNyx mods: they appear in the game's Mods page only once the
 /// launcher has "downloaded" (turned on) them.
-pub const LUMI_MODS: [&str; 6] = [
-    "voicechat", "punchy", "armorhud", "customhud", "freelook", "liteminer",
+pub const LUMI_MODS: [&str; 7] = [
+    "voicechat", "punchy", "armorhud", "customhud", "freelook", "liteminer", "freecam",
 ];
 
 /// Whether the in-game Mods page leaves out mod `id`: on Android, a LumiNyx
@@ -52,7 +52,7 @@ pub fn hidden_in_game(id: &str, enabled: &BTreeSet<String>) -> bool {
     cfg!(target_os = "android") && LUMI_MODS.contains(&id) && !enabled.contains(id)
 }
 
-pub const ANDROID_BUNDLED: [(&str, &str, &str); 10] = [
+pub const ANDROID_BUNDLED: [(&str, &str, &str); 11] = [
     (
         "zoom",
         "Zoom",
@@ -102,6 +102,11 @@ pub const ANDROID_BUNDLED: [(&str, &str, &str); 10] = [
         "liteminer",
         "LiteMiner",
         "Mine a whole vein or tree at once",
+    ),
+    (
+        "freecam",
+        "Freecam",
+        "Fly the camera free of your character with the normal controls",
     ),
 ];
 

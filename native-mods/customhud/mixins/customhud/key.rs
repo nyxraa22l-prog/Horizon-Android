@@ -5,7 +5,6 @@ fn open_customhud_settings(game: &mut crate::game::Game<'_>, key: &str, pressed:
     if !pressed
         || !game.native_on(hud::MOD_ID)
         || !game.native_playing()
-        || !game.has_singleplayer_server()
     {
         return;
     }
