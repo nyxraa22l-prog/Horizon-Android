@@ -2018,6 +2018,20 @@ impl Launcher {
                 );
             }
 
+            let finished: Vec<&'static str> = PREPARING_MODS.with(|p| {
+                let mut p = p.borrow_mut();
+                let done: Vec<&'static str> = p
+                    .iter()
+                    .filter(|(_, t)| t.elapsed().as_secs_f32() >= PREPARE_SECS)
+                    .map(|(m, _)| *m)
+                    .collect();
+                p.retain(|(_, t)| t.elapsed().as_secs_f32() < PREPARE_SECS);
+                done
+            });
+            for id in finished {
+                let _ = self.toggle_bundled_mod(id);
+            }
+
             let lumi_tab = page == Page::Mods && self.catalog.lumi_tab;
             let bundled: Vec<_> = if page == Page::Mods {
                 let query = self.catalog.query.trim().to_lowercase();
@@ -2122,20 +2136,6 @@ impl Launcher {
                     Action::LumiTab(true),
                     lumi_tab,
                 );
-            }
-
-            let finished: Vec<&'static str> = PREPARING_MODS.with(|p| {
-                let mut p = p.borrow_mut();
-                let done: Vec<&'static str> = p
-                    .iter()
-                    .filter(|(_, t)| t.elapsed().as_secs_f32() >= PREPARE_SECS)
-                    .map(|(m, _)| *m)
-                    .collect();
-                p.retain(|(_, t)| t.elapsed().as_secs_f32() < PREPARE_SECS);
-                done
-            });
-            for id in finished {
-                let _ = self.toggle_bundled_mod(id);
             }
 
             let fallback_icon = page_icon(page);
