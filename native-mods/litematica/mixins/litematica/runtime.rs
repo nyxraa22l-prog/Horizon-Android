@@ -58,6 +58,9 @@ struct State {
     filter: u8,
     /// 0 the missing blocks with their own textures, 1 only wire boxes.
     style: u8,
+    /// Easy Place: the held slot follows the ghost.
+    easy: bool,
+    easy_wait: u8,
     cache: Cache,
     ghost: Ghost,
     /// Blocks still to place per kind, over the whole schematic (while the material list is open).
@@ -111,6 +114,7 @@ enum Act {
     Step,
     Filter,
     Style,
+    Easy,
     Here,
     LayerDown,
     LayerUp,
@@ -284,6 +288,7 @@ fn act(game: &Game<'_>, action: Act) {
             Act::Step => state.step = (state.step + 1) % STEPS.len(),
             Act::Filter => state.filter = (state.filter + 1) % FILTERS.len() as u8,
             Act::Style => state.style = (state.style + 1) % STYLES.len() as u8,
+            Act::Easy => state.easy = !state.easy,
             Act::Rotate => state.turns = (state.turns + 1) % 4,
             Act::Here => {
                 if let Some(at) = feet(game) {
@@ -319,6 +324,72 @@ fn act(game: &Game<'_>, action: Act) {
             save_pos(state);
         }
     });
+}
+
+/// The item a block is placed from (a wall torch is a torch, a wall sign a sign).
+fn item_for(block: &str) -> String {
+    let name = match block {
+        "wall_torch" => "torch".to_owned(),
+        "soul_wall_torch" => "soul_torch".to_owned(),
+        "redstone_wall_torch" => "redstone_torch".to_owned(),
+        other => other.replace("_wall_sign", "_sign").replace("_wall_hanging_sign", "_hanging_sign"),
+    };
+    format!("minecraft:{name}")
+}
+
+/// Easy Place, once a tick: where the crosshair would put a block (the last open cell before a
+/// solid one) and the ghost wants one, the held slot is swapped for that block from the
+/// inventory, as a swap click with the hotbar does it (sent on a server). Only the held slot
+/// changes.
+pub(super) fn tick_mut(game: &mut Game<'_>) {
+    if !game.native_on(ID) || !game.native_window() || !game.native_playing() || game.player.is_none() {
+        return;
+    }
+    let wanted = STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        if !s.easy || !s.visible || s.schematic.is_none() {
+            return None;
+        }
+        if s.easy_wait > 0 {
+            s.easy_wait -= 1;
+            return None;
+        }
+        let eye = game.eye_position()?;
+        let forward = game.forward();
+        let mut open = None;
+        let mut blocked = false;
+        let mut t = 0.3;
+        while t <= 6.0 {
+            let at = [0, 1, 2].map(|i| (eye[i] + forward[i] * t).floor() as i32);
+            if game.world.block(at[0], at[1], at[2]) == game.world.air {
+                open = Some(at);
+            } else {
+                blocked = true;
+                break;
+            }
+            t += 0.1;
+        }
+        let target = open.filter(|_| blocked)?;
+        let (color, id) = *s.cache.cells.get(&target)?;
+        if color == WRONG {
+            return None;
+        }
+        let palette = &s.schematic.as_ref()?.palette;
+        Some(item_for(schem::short_name(palette.get(usize::from(id))?)))
+    });
+    let Some(item) = wanted else { return };
+    let selected = game.selected;
+    let has = |stack: &Option<_>| -> bool { stack.as_ref().is_some_and(|stack: &horizon_client::items::ItemStack| &*stack.item == item.as_str()) };
+    if has(&game.inventory[selected]) {
+        return;
+    }
+    let Some(from) = (0..36).find(|&i| i != selected && has(&game.inventory[i])) else { return };
+    // The inventory menu's own slot numbers: 9..35 the main part, 36..44 the hotbar.
+    let slot = if from < 9 { 36 + from } else { from };
+    let screen = std::mem::replace(&mut game.screen, Screen::Inventory);
+    let done = game.menu_ops(&[(Some(slot), selected as i32, horizon_client::menu::Input::Swap)]);
+    game.screen = screen;
+    STATE.with(|cell| cell.borrow_mut().easy_wait = if done { 3 } else { 20 });
 }
 
 pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
@@ -511,14 +582,14 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
 
 // ---- the panel ----
 
-const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 198.0];
+const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 208.0];
 
 fn materials_rect(w: f32) -> [f32; 4] {
     [(w - 156.0).max(0.0), 20.0, 152.0, 14.0 + MATERIAL_LINES as f32 * 10.0]
 }
 
 const MATERIAL_LINES: usize = 12;
-const ROWS_Y: f32 = 76.0;
+const ROWS_Y: f32 = 86.0;
 
 fn items(state: &State) -> Vec<Item> {
     let mut items = Vec::new();
@@ -540,7 +611,8 @@ fn items(state: &State) -> Vec<Item> {
         }
     }
     items.push(Item { rect: [8.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Style, label: STYLES[usize::from(state.style) % STYLES.len()].into(), on: state.style != 0 });
-    items.push(Item { rect: [74.0, ROWS_Y + 120.0, 130.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
+    items.push(Item { rect: [74.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Easy, label: "Easy".into(), on: state.easy });
+    items.push(Item { rect: [140.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
     items
 }
 
@@ -605,19 +677,25 @@ pub(super) fn guard(game: &Game<'_>) {
     }
 }
 
+/// A filled rectangle with its corners taken off: soft, and still two fills.
+fn soft(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, rect: [f32; 4], color: u32) {
+    let [x, y, w, h] = rect;
+    game.native_fill(batch, [x + 1.0, y, w - 2.0, h], color);
+    game.native_fill(batch, [x, y + 1.0, w, h - 2.0], color);
+}
+
 fn button(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, item: &Item, pressed: bool) {
     let [x, y, w, h] = item.rect;
     let fill = if item.on {
-        0xE02F6FDB
+        0xE03A78E8
     } else if pressed {
-        0xE0626872
+        0xE05A6472
     } else {
-        0xC0262A30
+        0xC0222830
     };
-    game.native_fill(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xC0000000);
-    game.native_fill(batch, [x, y, w, h], fill);
-    game.native_fill(batch, [x, y, w, 1.0], 0x40FFFFFF);
-    game.native_fill(batch, [x, y + h - 1.0, w, 1.0], 0x50000000);
+    soft(game, batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], if item.on { 0xE0A8CCFF } else { 0xC0000000 });
+    soft(game, batch, [x, y, w, h], fill);
+    game.native_fill(batch, [x + 2.0, y, w - 4.0, 1.0], 0x30FFFFFF);
     let width = game.native_text_width(&item.label);
     game.native_text(batch, &item.label, [x + (w - width) / 2.0, y + (h - 8.0) / 2.0], 0xFFFFFF, true);
 }
@@ -698,10 +776,13 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         let near = if s.schematic.is_some() { format!("Near: {} missing, {} wrong", s.missing, s.wrong) } else { String::new() };
         (items(&s), s.hold.map(|hold| hold.act), [file, place_line, view_line, near, s.status.clone()], mats)
     });
-    game.native_fill(batch, [PANEL[0], PANEL[1], PANEL[2], PANEL[3] + 2.0], 0xA0000000);
+    soft(game, batch, [PANEL[0] - 1.0, PANEL[1] - 1.0, PANEL[2] + 2.0, PANEL[3] + 2.0], 0xB05A90E0);
+    soft(game, batch, PANEL, 0xD00E1218);
+    game.native_fill(batch, [PANEL[0] + 1.0, PANEL[1] + 1.0, PANEL[2] - 2.0, 12.0], 0xE01C2838);
+    game.native_text(batch, "Litematica", [9.0, 23.0], 0x9CC8FF, true);
     for (n, line) in lines.iter().enumerate() {
         let text = clip_w(game, line, 198.0);
-        game.native_text(batch, &text, [8.0, 23.0 + n as f32 * 10.0], if n == 0 { 0xFFFFFF } else { 0xB8C0CC }, true);
+        game.native_text(batch, &text, [8.0, 36.0 + n as f32 * 10.0], if n == 0 { 0xFFFFFF } else { 0xB8C0CC }, true);
     }
     for item in &items {
         button(game, batch, item, held == Some(item.act));

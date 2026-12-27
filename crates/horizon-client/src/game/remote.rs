@@ -5449,6 +5449,7 @@ impl Game<'_> {
         self.tick_mods();
         self.native_net.to_server = 0;
         self.native_tick();
+        self.mods_tick_mut();
         self.tick_chat_session();
         // Minecraft.tick sends this even when the player cannot tick yet,
         // including while waiting for chunks. Keep it outside early returns.
@@ -5577,7 +5578,11 @@ impl Game<'_> {
             .as_ref()
             .is_some_and(|r| r.level_load.is_active());
         let playing = self.screen == Screen::Playing && !loading && !self.dialog_open();
-        let held = |k| playing && self.keys.contains(&k);
+        // A mod (Freecam) may take the movement controls for itself: on a server too, the
+        // character then stands still this tick.
+        let move_taken = self.mods_take_movement(playing, stick);
+        let moving = playing && !move_taken;
+        let held = |k| moving && self.keys.contains(&k);
         let mut keys = Keys {
             forward: held(KeyCode::KeyW),
             backward: held(KeyCode::KeyS),
@@ -5588,7 +5593,7 @@ impl Game<'_> {
             sprint: held(KeyCode::ControlLeft),
             analog: None,
         }
-        .with_stick(stick.filter(|_| playing));
+        .with_stick(stick.filter(|_| moving));
         // On a server (not this game's own server thread), the stick moves as the keys it sets do
         // (`KeyboardInput.tick`: 8 directions, full speed). The server only hears those keys
         // (`ServerboundPlayerInputPacket`), and an anticheat that predicts from them pulls back

@@ -6964,6 +6964,7 @@ impl Game<'_> {
         self.tick_command_extras();
         self.tick_mods();
         self.native_tick();
+        self.mods_tick_mut();
         self.tick_server_mods();
         let camera_eye = self.camera_eye_height();
         let stick = self.pad_move();

@@ -94,3 +94,13 @@ bindings = [
   { name = "camera", ty = "glam::DVec3", value = "camera" },
   { name = "out", ty = "&mut Vec<horizon_client::mesher::Vertex>", value = "&mut *out" },
 ]
+
+# Easy Place: once a tick, the held slot is swapped to the block the ghost needs where you aim.
+[[injection]]
+id = "easy"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_tick_mut"
+helper = "easy.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]

@@ -2078,22 +2078,27 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
     1
 }
 
+fn edit_soft(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, rect: [f32; 4], color: u32) {
+    let [x, y, w, h] = rect;
+    game.native_fill(batch, [x + 1.0, y, w - 2.0, h], color);
+    game.native_fill(batch, [x, y + 1.0, w, h - 2.0], color);
+}
+
 fn edit_button(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, item: &EditItem, pressed: bool) {
     let [x, y, w, h] = item.rect;
     let fill = if item.on {
-        0xE02F6FDB
+        0xE03A78E8
     } else if pressed {
-        0xE0626872
+        0xE05A6472
     } else if item.act.is_some() {
-        0xC0262A30
+        0xC0222830
     } else {
-        0xA0101216
+        0xA00E1218
     };
-    game.native_fill(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xC0000000);
-    game.native_fill(batch, [x, y, w, h], fill);
+    edit_soft(game, batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], if item.on { 0xE0A8CCFF } else { 0xC0000000 });
+    edit_soft(game, batch, [x, y, w, h], fill);
     if item.act.is_some() {
-        game.native_fill(batch, [x, y, w, 1.0], 0x40FFFFFF);
-        game.native_fill(batch, [x, y + h - 1.0, w, 1.0], 0x50000000);
+        game.native_fill(batch, [x + 2.0, y, w - 4.0, 1.0], 0x30FFFFFF);
     }
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     if item.label == "-" || item.label == "+" {
@@ -2148,6 +2153,8 @@ pub(super) fn edit_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBat
         (edit_view(game, &s, w, h), s.edit_hold.map(|hold| hold.act), title)
     });
     let title_width = game.native_text_width(&title);
+    edit_soft(game, batch, [(w - title_width) / 2.0 - 8.0, 22.0, title_width + 16.0, 14.0], 0xC00E1218);
+    game.native_fill(batch, [(w - title_width) / 2.0 - 6.0, 35.0, title_width + 12.0, 1.0], 0xFF5A90E0);
     game.native_text(batch, &title, [(w - title_width) / 2.0, 25.0], 0xFFFFFF, true);
     for item in &items {
         edit_button(game, batch, item, item.act.is_some() && item.act == held);
