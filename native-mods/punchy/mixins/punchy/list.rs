@@ -14,6 +14,11 @@ fn list_punchy(mods: &mut Vec<crate::game::native_hooks::NativeMod>) {
                 "Reload animations".into(),
                 "key.keyboard.f7".into(),
             ],
+            [
+                "edit".into(),
+                "Edit hand in game".into(),
+                "key.keyboard.f8".into(),
+            ],
         ],
     });
 }

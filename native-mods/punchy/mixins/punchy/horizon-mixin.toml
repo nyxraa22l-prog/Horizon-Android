@@ -117,3 +117,25 @@ helper = "resources_reloaded.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
 ]
+
+# In-game hand editor: controls drawn over the playing screen, and the touches they take.
+[[injection]]
+id = "edit_draw"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::native_gui_render_post"
+helper = "edit_draw.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *batch" },
+]
+
+[[injection]]
+id = "edit_touch"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::android_input::Game<'_>::android_aux_touch"
+helper = "touch.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "touch", ty = "&winit::event::Touch", value = "t" },
+]

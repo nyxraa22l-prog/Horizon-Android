@@ -58,6 +58,11 @@ struct State {
     /// Index in `NUDGE_STEPS`: how far one tap of a +/- button moves a value.
     editor_step: u8,
     last_slider: Option<String>,
+    /// In-game hand edit mode (an overlay on the playing screen, never a Screen, so the world
+    /// keeps running and the hand moves as it is edited).
+    edit_mode: bool,
+    edit_prev_hide: bool,
+    edit_hold: Option<EditHold>,
 }
 #[derive(Clone, Debug)]
 struct HandEditor {
@@ -533,6 +538,7 @@ pub(super) fn tick(game: &mut Game<'_>) {
     if !game.native_window() {
         return;
     }
+    edit_guard(game);
     if !enabled(game) || game.player.is_none() {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
@@ -697,6 +703,13 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
     }
     if key == game.native_mod_key(ID, "inspect", "key.keyboard.f6") {
         STATE.with(|s| s.borrow_mut().inspect = true);
+    }
+    if key == game.native_mod_key(ID, "edit", "key.keyboard.f8") {
+        if edit_active() {
+            edit_exit(game);
+        } else if ready(game) {
+            edit_enter(game);
+        }
     }
     if key == game.native_mod_key(ID, "reload", "key.keyboard.f7") {
         STATE.with(|s| *s.borrow_mut() = State::default());
@@ -906,6 +919,15 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
     }
     let code = STATE.with(|cell| cell.borrow().editor_codes.get(button - 1).copied());
     let Some(button) = code else { return };
+    editor_code(game, button);
+}
+
+/// One editor action by its code (the old page's buttons and the in-game edit mode's).
+fn editor_code(game: &Game<'_>, button: usize) {
+    if button == 1002 {
+        reset_tab(game);
+        return;
+    }
     if button == 1000 {
         STATE.with(|cell| {
             let mut state = cell.borrow_mut();
@@ -1274,7 +1296,7 @@ fn hand_delta(s: &State, left: bool, alpha: f32) -> Mat4 {
 pub(super) fn arms(game: &mut Game<'_>, alpha: f64, out: &mut Vec<Vertex>) {
     if !enabled(game)
         || game.spectator()
-        || game.ui.hide_gui
+        || (game.ui.hide_gui && !edit_active())
         || game.sleeping.is_some()
         || !game.camera_type.first_person()
         || game.own_invisible()
@@ -1831,5 +1853,325 @@ mod tests {
     fn mouse_and_mapped_controller_attack_holds_remain_supported() {
         assert!(attack_held(true, false, 0.0, 0.4));
         assert!(attack_held(false, true, 0.0, 0.4));
+    }
+}
+
+// ---- In-game hand edit mode ----
+//
+// A small button on the playing screen (or F8) hides the HUD and the touch controls and shows big
+// -/+ buttons for the open tab's values, a tab row, and a column of tools. It is drawn after the
+// whole GUI (`native_gui_render_post`) and takes the touches itself (`android_aux_touch`): it is
+// not a screen, so the game is never paused and the hand moves as each value changes. Holding a
+// -/+ button repeats it.
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum EditAct {
+    Nudge(usize, bool),
+    Tab(u8),
+    Code(usize),
+    Done,
+    Enter,
+}
+
+#[derive(Clone, Copy)]
+struct EditHold {
+    id: u64,
+    act: EditAct,
+    since: std::time::Instant,
+    last: std::time::Instant,
+}
+
+struct EditItem {
+    rect: [f32; 4],
+    act: Option<EditAct>,
+    label: String,
+    value: Option<String>,
+    on: bool,
+}
+
+const EDIT_TABS: [&str; 4] = ["Position", "Rotation", "Size", "Advanced"];
+
+fn edit_hit(rect: [f32; 4], p: [f32; 2]) -> bool {
+    p[0] >= rect[0] && p[0] <= rect[0] + rect[2] && p[1] >= rect[1] && p[1] <= rect[1] + rect[3]
+}
+
+fn edit_entry_rect(w: f32, h: f32) -> [f32; 4] {
+    [w - 48.0, (h * 0.42).max(40.0), 44.0, 18.0]
+}
+
+fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, fields: &[(usize, &str, String)]) -> Vec<EditItem> {
+    let mut items = Vec::new();
+    let tab_w = 60.0;
+    let gap = 3.0;
+    let x0 = ((w - (4.0 * tab_w + 3.0 * gap)) / 2.0).max(0.0);
+    for i in 0..4u8 {
+        items.push(EditItem {
+            rect: [x0 + f32::from(i) * (tab_w + gap), 4.0, tab_w, 18.0],
+            act: Some(EditAct::Tab(i)),
+            label: EDIT_TABS[usize::from(i)].into(),
+            value: None,
+            on: i == tab,
+        });
+    }
+    for (n, (index, label, value)) in fields.iter().enumerate() {
+        let y = 36.0 + n as f32 * 38.0;
+        items.push(EditItem { rect: [6.0, y, 34.0, 32.0], act: Some(EditAct::Nudge(*index, false)), label: "-".into(), value: None, on: false });
+        items.push(EditItem { rect: [44.0, y, 104.0, 32.0], act: None, label: (*label).into(), value: Some(value.clone()), on: false });
+        items.push(EditItem { rect: [152.0, y, 34.0, 32.0], act: Some(EditAct::Nudge(*index, true)), label: "+".into(), value: None, on: false });
+    }
+    let rx = (w - 96.0).max(0.0);
+    let tools = [
+        (format!("Step x{step}"), 1001usize),
+        (format!("Hand: {}", if hand == 0 { "Main" } else { "Off" }), 3),
+        (format!("Part: {part}"), 4),
+        ("Undo".to_owned(), 33),
+        ("Redo".to_owned(), 34),
+        ("Reset tab".to_owned(), 1002),
+    ];
+    for (n, (label, code)) in tools.into_iter().enumerate() {
+        items.push(EditItem { rect: [rx, 28.0 + n as f32 * 23.0, 90.0, 20.0], act: Some(EditAct::Code(code)), label, value: None, on: false });
+    }
+    items.push(EditItem { rect: [(w - 110.0) / 2.0, h - 28.0, 110.0, 22.0], act: Some(EditAct::Done), label: "Done".into(), value: None, on: false });
+    items
+}
+
+fn edit_view(game: &Game<'_>, state: &State, w: f32, h: f32) -> Vec<EditItem> {
+    let hand = state.editor.selected_hand;
+    let item = held_item_id(game, hand);
+    let target = state.editor.selected_target.clone();
+    let scope = state.editor.selected_scope.clone();
+    let tab = state.editor_tab.min(3);
+    let selector = if scope == "item" { item.clone() } else { state.editor.selected_selector.clone() };
+    let blocked = ((scope == "tag" || scope == "group") && selector.is_empty())
+        || (target == "line" && (item != "minecraft:fishing_rod" || scope != "item"));
+    let mut fields: Vec<(usize, &str, String)> = Vec::new();
+    if !blocked {
+        let left = editor_left(game, hand);
+        let transform = editor_scope_transform(state, &item, left, &target, &scope, &selector);
+        for (index, field) in editor_fields(&target, &scope).into_iter().enumerate() {
+            if field_tab(field.section) != tab {
+                continue;
+            }
+            let current = transform_component(&transform, field.key).clamp(field.minimum, field.maximum);
+            fields.push((index, field.label, format!("{:.*}", field.precision, current)));
+        }
+    }
+    let part = match target.as_str() {
+        "arm" => "Arm",
+        "line" => "Line",
+        _ => "Item",
+    };
+    edit_items(w, h, tab, hand, part, NUDGE_STEPS[usize::from(state.editor_step.min(2))], &fields)
+}
+
+pub(super) fn edit_active() -> bool {
+    STATE.with(|cell| cell.try_borrow().map_or(false, |s| s.edit_mode))
+}
+
+fn edit_entry_visible(game: &Game<'_>) -> bool {
+    ready(game) && game.native_playing() && !game.ui.hide_gui && game.player.is_some()
+}
+
+fn edit_enter(game: &mut Game<'_>) {
+    STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        load(game, &mut s);
+        s.editor = HandEditor::parse(game.native_setting(ID, "hand_editor.json"));
+        let item = held_item_id(game, s.editor.selected_hand);
+        if s.editor.selected_target == "line" && item != "minecraft:fishing_rod" {
+            s.editor.selected_target = "item".into();
+        }
+        // The in-game mode edits the held item itself; groups and tags stay in the old page.
+        s.editor.selected_scope = "item".into();
+        s.editor.selected_selector = item;
+        s.editor.save(game);
+        s.edit_prev_hide = game.ui.hide_gui;
+        s.edit_mode = true;
+        s.edit_hold = None;
+    });
+    game.ui.hide_gui = true;
+}
+
+fn edit_exit(game: &mut Game<'_>) {
+    let previous = STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        s.edit_mode = false;
+        s.edit_hold = None;
+        s.edit_prev_hide
+    });
+    game.ui.hide_gui = previous;
+}
+
+/// Leaves the edit mode when the player is no longer playing (a screen opened, death, the world closed).
+fn edit_guard(game: &mut Game<'_>) {
+    if edit_active() && (!game.native_playing() || game.player.is_none() || !enabled(game)) {
+        edit_exit(game);
+    }
+}
+
+/// Puts back the open tab's values of the held item to the pack's own.
+fn reset_tab(game: &Game<'_>) {
+    STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        load(game, &mut state);
+        state.editor = HandEditor::parse(game.native_setting(ID, "hand_editor.json"));
+        let hand = state.editor.selected_hand;
+        let item = held_item_id(game, hand);
+        let left = editor_left(game, hand);
+        let target = state.editor.selected_target.clone();
+        let scope = state.editor.selected_scope.clone();
+        if target == "line" && (item != "minecraft:fishing_rod" || scope != "item") {
+            return;
+        }
+        let selector = if scope == "item" { item.clone() } else { state.editor.selected_selector.clone() };
+        if (scope == "tag" || scope == "group") && selector.is_empty() {
+            return;
+        }
+        let tab = state.editor_tab.min(3);
+        state.editor.remember();
+        let values = state.editor.transform_mut(&item, left, &target, &scope, &selector);
+        if let Some(object) = values.as_object_mut() {
+            for field in editor_fields(&target, &scope) {
+                if field_tab(field.section) == tab {
+                    object.remove(field.key);
+                }
+            }
+        }
+        state.editor.save(game);
+    });
+}
+
+fn edit_perform(game: &mut Game<'_>, act: EditAct) {
+    match act {
+        EditAct::Nudge(index, up) => nudge(game, index, up),
+        EditAct::Tab(tab) => STATE.with(|cell| cell.borrow_mut().editor_tab = tab),
+        EditAct::Code(code) => editor_code(game, code),
+        EditAct::Done => edit_exit(game),
+        EditAct::Enter => edit_enter(game),
+    }
+}
+
+/// One finger on the screen. 0: not ours. 1: taken. 2: taken, and the game's own touch controls
+/// must let go of what they hold (the edit mode just started).
+pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
+    use winit::event::TouchPhase;
+    if !game.native_window() {
+        return 0;
+    }
+    let editing = edit_active();
+    let Some(b) = game.gui_scale() else {
+        return 0;
+    };
+    let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
+    if !editing {
+        if t.phase != TouchPhase::Started || !edit_entry_visible(game) {
+            return 0;
+        }
+        if edit_hit(edit_entry_rect(b.width, b.height), p) {
+            edit_enter(game);
+            return 2;
+        }
+        return 0;
+    }
+    match t.phase {
+        TouchPhase::Started => {
+            let items = STATE.with(|cell| edit_view(game, &cell.borrow(), b.width, b.height));
+            let act = items.iter().find(|item| item.act.is_some() && edit_hit(item.rect, p)).and_then(|item| item.act);
+            if let Some(act) = act {
+                edit_perform(game, act);
+                if matches!(act, EditAct::Nudge(..)) {
+                    let now = std::time::Instant::now();
+                    STATE.with(|cell| cell.borrow_mut().edit_hold = Some(EditHold { id: t.id, act, since: now, last: now }));
+                }
+            }
+        }
+        TouchPhase::Ended | TouchPhase::Cancelled => STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            if s.edit_hold.is_some_and(|hold| hold.id == t.id) {
+                s.edit_hold = None;
+            }
+        }),
+        TouchPhase::Moved => {}
+    }
+    1
+}
+
+fn edit_button(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, item: &EditItem, pressed: bool) {
+    let [x, y, w, h] = item.rect;
+    let fill = if item.on {
+        0xE02F6FDB
+    } else if pressed {
+        0xE0626872
+    } else if item.act.is_some() {
+        0xC0262A30
+    } else {
+        0xA0101216
+    };
+    game.native_fill(batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xC0000000);
+    game.native_fill(batch, [x, y, w, h], fill);
+    if item.act.is_some() {
+        game.native_fill(batch, [x, y, w, 1.0], 0x40FFFFFF);
+        game.native_fill(batch, [x, y + h - 1.0, w, 1.0], 0x50000000);
+    }
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    if item.label == "-" || item.label == "+" {
+        game.native_fill(batch, [cx - 7.0, cy - 1.5, 14.0, 3.0], 0xFFFFFFFF);
+        if item.label == "+" {
+            game.native_fill(batch, [cx - 1.5, cy - 7.0, 3.0, 14.0], 0xFFFFFFFF);
+        }
+        return;
+    }
+    let width = game.native_text_width(&item.label);
+    match &item.value {
+        Some(value) => {
+            game.native_text(batch, &item.label, [cx - width / 2.0, y + 5.0], 0xB8C0CC, true);
+            let value_width = game.native_text_width(value);
+            game.native_text(batch, value, [cx - value_width / 2.0, y + 18.0], 0xFFFFFF, true);
+        }
+        None => game.native_text(batch, &item.label, [cx - width / 2.0, cy - 4.0], 0xFFFFFF, true),
+    }
+}
+
+/// Drawn after the whole GUI: the entry button while playing, the edit mode's controls while editing.
+pub(super) fn edit_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
+    if !game.native_window() || game.player.is_none() {
+        return;
+    }
+    let (w, h) = (batch.width, batch.height);
+    if !edit_active() {
+        if edit_entry_visible(game) {
+            let item = EditItem { rect: edit_entry_rect(w, h), act: Some(EditAct::Enter), label: "Hand".into(), value: None, on: false };
+            edit_button(game, batch, &item, false);
+        }
+        return;
+    }
+    // Holding a -/+ button repeats it after a short wait.
+    let repeat = STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let mut hold = s.edit_hold?;
+        let now = std::time::Instant::now();
+        if !matches!(hold.act, EditAct::Nudge(..))
+            || now.duration_since(hold.since).as_millis() < 350
+            || now.duration_since(hold.last).as_millis() < 70
+        {
+            return None;
+        }
+        hold.last = now;
+        s.edit_hold = Some(hold);
+        Some(hold.act)
+    });
+    if let Some(EditAct::Nudge(index, up)) = repeat {
+        nudge(game, index, up);
+    }
+    let (items, held, title) = STATE.with(|cell| {
+        let s = cell.borrow();
+        let item = held_item_id(game, s.editor.selected_hand);
+        let title = format!("Editing {}", item.trim_start_matches("minecraft:"));
+        (edit_view(game, &s, w, h), s.edit_hold.map(|hold| hold.act), title)
+    });
+    let title_width = game.native_text_width(&title);
+    game.native_text(batch, &title, [(w - title_width) / 2.0, 25.0], 0xFFFFFF, true);
+    for item in &items {
+        edit_button(game, batch, item, item.act.is_some() && item.act == held);
     }
 }

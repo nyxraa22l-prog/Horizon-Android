@@ -9,6 +9,9 @@ fn freecam_key(game: &mut crate::game::Game<'_>, key: &str, pressed: bool) {
         return;
     }
     let playing = game.native_playing();
+    // Read the character's view BEFORE the toggle: once freecam is on, our own camera hook
+    // answers `camera_view` with the free camera, which has no position yet.
+    let view = if m::on() { None } else { game.camera_view(1.0) };
     match m::key(playing, pressed) {
         Some(true) => {
             let before = match game.camera_type {
@@ -16,7 +19,7 @@ fn freecam_key(game: &mut crate::game::Game<'_>, key: &str, pressed: bool) {
                 CameraType::ThirdPersonBack => 1,
                 CameraType::ThirdPersonFront => 2,
             };
-            match game.camera_view(1.0) {
+            match view {
                 Some((pos, yaw, pitch)) => {
                     m::start([pos.x, pos.y, pos.z], yaw, pitch, before);
                     // Third person so the character's body is drawn, standing there.

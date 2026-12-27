@@ -4,7 +4,7 @@ pub(super) fn render(game: &mut crate::game::Game<'_>, alpha: f64) -> Vec<Vertex
     let mut out = Vec::new();
     // GameRenderer.renderItemInHand: F1 hides the hand with the HUD.
     if game.spectator()
-        || game.ui.hide_gui
+        || (game.ui.hide_gui && !crate::game::punchy::edit_active())
         || game.sleeping.is_some()
         || !game.camera_type.first_person()
         || game
