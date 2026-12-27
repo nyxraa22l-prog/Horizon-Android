@@ -80,5 +80,5 @@ target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_touch"
 helper = "touch.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "touch", ty = "&winit::event::Touch", value = "t" },
+  { name = "touch", ty = "&winit::event::Touch", value = "touch" },
 ]
