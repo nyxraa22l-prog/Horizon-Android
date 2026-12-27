@@ -2040,6 +2040,13 @@ impl Game<'_> {
         let _ = touch;
         false
     }
+    /// Extra textured block geometry for the frame's entity batch, camera-relative (a vertex at
+    /// `block - camera` is that block's corner). A mod injects here (HEAD) and adds blocks with
+    /// `block_model_vertices`; Litematica draws its ghost blocks this way.
+    /// LumiNyx's own hook point; called once a frame, next to the mod block entities.
+    pub(super) fn mods_ghost_geometry(&self, camera: glam::DVec3, out: &mut Vec<horizon_client::mesher::Vertex>) {
+        let _ = (camera, out);
+    }
     pub(super) fn native_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         super::android_bundled::native_hud(self, batch, corners);
         mod_api::dispatch_hud(self, mod_api::mods(), batch, corners);

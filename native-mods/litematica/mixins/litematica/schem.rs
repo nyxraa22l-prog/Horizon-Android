@@ -263,6 +263,9 @@ fn regions(root: &Nbt) -> Result<Vec<Region>, String> {
 /// A `.litematic` (decompressed NBT) read into blocks that are not air.
 pub fn decode(bytes: &[u8], name: &str) -> Result<Schematic, String> {
     let root = parse(bytes)?;
+    if root.get("Regions").is_none() {
+        return decode_sponge(&root, name);
+    }
     let regions = regions(&root)?;
     let low = [0, 1, 2].map(|i| regions.iter().map(|r| r.min[i]).min().unwrap_or(0));
     let high = [0, 1, 2].map(|i| regions.iter().map(|r| r.min[i] + r.size[i]).max().unwrap_or(0));
@@ -307,6 +310,69 @@ pub fn decode(bytes: &[u8], name: &str) -> Result<Schematic, String> {
     }
     if schematic.palette.len() > usize::from(u16::MAX) {
         return Err("Too many kinds of blocks".into());
+    }
+    Ok(schematic)
+}
+
+/// One varint of a Sponge `.schem` block array.
+fn varint(data: &[i8], at: &mut usize) -> Option<u32> {
+    let (mut value, mut shift) = (0u32, 0u32);
+    loop {
+        let byte = *data.get(*at)? as u8;
+        *at += 1;
+        value |= u32::from(byte & 0x7f).checked_shl(shift)?;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+        shift += 7;
+        if shift > 28 {
+            return None;
+        }
+    }
+}
+
+/// A Sponge `.schem` (version 2 or 3) read into blocks that are not air.
+pub fn decode_sponge(root: &Nbt, name: &str) -> Result<Schematic, String> {
+    let root = root.get("Schematic").unwrap_or(root);
+    let dim = |key: &str| root.get(key).and_then(Nbt::int).filter(|v| *v > 0).ok_or_else(|| format!("This is not a .litematic or .schem file (no {key})"));
+    let (width, height, length) = (dim("Width")?, dim("Height")?, dim("Length")?);
+    let holder = root.get("Blocks").unwrap_or(root);
+    let palette_tag = holder.get("Palette").and_then(Nbt::entries).ok_or("The .schem has no palette")?;
+    let data = match holder.get("Data").or_else(|| holder.get("BlockData")) {
+        Some(Nbt::ByteArray(data)) => data,
+        _ => return Err("The .schem has no block data".into()),
+    };
+    let mut names: Vec<String> = vec![String::new(); palette_tag.len()];
+    for (state, index) in palette_tag {
+        let index = index.int().ok_or("A .schem palette entry has no number")? as usize;
+        if index >= names.len() {
+            return Err("A .schem palette number is out of range".into());
+        }
+        names[index] = state.clone();
+    }
+    let mut schematic = Schematic { name: name.to_owned(), size: [width, height, length], ..Default::default() };
+    let mut ids: Vec<Option<u16>> = Vec::with_capacity(names.len());
+    for state in &names {
+        if state.is_empty() || is_air(state.split('[').next().unwrap_or("")) {
+            ids.push(None);
+        } else {
+            ids.push(Some(schematic.palette.len() as u16));
+            schematic.palette.push(state.clone());
+        }
+    }
+    if schematic.palette.len() > usize::from(u16::MAX) {
+        return Err("Too many kinds of blocks".into());
+    }
+    let count = (width as usize).saturating_mul(height as usize).saturating_mul(length as usize);
+    let mut at = 0usize;
+    for index in 0..count {
+        let Some(value) = varint(data, &mut at) else { return Err("The .schem has fewer block values than its size".into()) };
+        let Some(Some(id)) = ids.get(value as usize).copied() else { continue };
+        if schematic.blocks.len() >= MAX_BLOCKS {
+            return Err(format!("More than {MAX_BLOCKS} blocks: too big for this phone"));
+        }
+        let (x, z, y) = (index % width as usize, (index / width as usize) % length as usize, index / (width as usize * length as usize));
+        schematic.blocks.push(Block { pos: [x as i32, y as i32, z as i32], id });
     }
     Ok(schematic)
 }
@@ -466,6 +532,35 @@ mod tests {
         assert_eq!(s.palette, vec!["minecraft:stone"]);
         let at: Vec<[i32; 3]> = s.blocks.iter().map(|b| b.pos).collect();
         assert_eq!(at, vec![[0, 0, 0], [0, 0, 1], [1, 0, 1]]);
+    }
+
+    #[test]
+    fn reads_a_sponge_schem() {
+        let mut out = Vec::new();
+        tag(&mut out, 10, "Schematic");
+        for (key, v) in [("Width", 2i16), ("Height", 1), ("Length", 2)] {
+            tag(&mut out, 2, key);
+            out.extend(v.to_be_bytes());
+        }
+        tag(&mut out, 10, "Palette");
+        for (key, v) in [("minecraft:air", 0i32), ("minecraft:stone", 1)] {
+            tag(&mut out, 3, key);
+            out.extend(v.to_be_bytes());
+        }
+        out.push(0);
+        tag(&mut out, 7, "BlockData");
+        out.extend(4i32.to_be_bytes());
+        out.extend([1u8, 0, 0, 1]);
+        out.push(0);
+        let mut file = Vec::new();
+        tag(&mut file, 10, "");
+        file.extend(out);
+        file.push(0);
+        let got = decode(&file, "t.schem").unwrap();
+        assert_eq!(got.size, [2, 1, 2]);
+        assert_eq!(got.blocks.len(), 2);
+        assert_eq!(got.blocks[0].pos, [0, 0, 0]);
+        assert_eq!(got.blocks[1].pos, [1, 0, 1]);
     }
 
     #[test]

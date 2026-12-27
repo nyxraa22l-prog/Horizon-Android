@@ -10818,6 +10818,7 @@ impl Game<'_> {
                 .visible_block_entities(self.settings.chunk_fade)
                 .filter(|(_, state)| !self.res.block_entity_render().renders(*state));
             self.mod_block_entity_geometry(mods, camera, alpha as f32, &mut out);
+            self.mods_ghost_geometry(camera, &mut out);
             self.mark_stage(out.len(), "DESTROY");
             for &(pos, stage) in &cracks {
                 let state = self.world.block(pos[0], pos[1], pos[2]);

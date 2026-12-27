@@ -1870,7 +1870,6 @@ enum EditAct {
     Tab(u8),
     Code(usize),
     Done,
-    Enter,
 }
 
 #[derive(Clone, Copy)]
@@ -1893,10 +1892,6 @@ const EDIT_TABS: [&str; 4] = ["Position", "Rotation", "Size", "Advanced"];
 
 fn edit_hit(rect: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= rect[0] && p[0] <= rect[0] + rect[2] && p[1] >= rect[1] && p[1] <= rect[1] + rect[3]
-}
-
-fn edit_entry_rect(w: f32, h: f32) -> [f32; 4] {
-    [w - 48.0, (h * 0.42).max(40.0), 44.0, 18.0]
 }
 
 fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, fields: &[(usize, &str, String)]) -> Vec<EditItem> {
@@ -1966,10 +1961,6 @@ fn edit_view(game: &Game<'_>, state: &State, w: f32, h: f32) -> Vec<EditItem> {
 
 pub(super) fn edit_active() -> bool {
     STATE.with(|cell| cell.try_borrow().map_or(false, |s| s.edit_mode))
-}
-
-fn edit_entry_visible(game: &Game<'_>) -> bool {
-    ready(game) && game.native_playing() && !game.ui.hide_gui && game.player.is_some()
 }
 
 fn edit_enter(game: &mut Game<'_>) {
@@ -2047,7 +2038,6 @@ fn edit_perform(game: &mut Game<'_>, act: EditAct) {
         EditAct::Tab(tab) => STATE.with(|cell| cell.borrow_mut().editor_tab = tab),
         EditAct::Code(code) => editor_code(game, code),
         EditAct::Done => edit_exit(game),
-        EditAct::Enter => edit_enter(game),
     }
 }
 
@@ -2063,16 +2053,6 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
     };
     let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
     if !editing {
-        if t.phase != TouchPhase::Started || !edit_entry_visible(game) {
-            return 0;
-        }
-        if edit_hit(edit_entry_rect(b.width, b.height), p) {
-            edit_enter(game);
-            // Whatever the game's touch controls hold (the stick, a held key) is let go.
-            #[cfg(target_os = "android")]
-            game.android_release_touch_keys(true);
-            return 1;
-        }
         return 0;
     }
     match t.phase {
@@ -2141,10 +2121,6 @@ pub(super) fn edit_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBat
     }
     let (w, h) = (batch.width, batch.height);
     if !edit_active() {
-        if edit_entry_visible(game) {
-            let item = EditItem { rect: edit_entry_rect(w, h), act: Some(EditAct::Enter), label: "Hand".into(), value: None, on: false };
-            edit_button(game, batch, &item, false);
-        }
         return;
     }
     // Holding a -/+ button repeats it after a short wait.

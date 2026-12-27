@@ -82,3 +82,15 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "touch", ty = "&winit::event::Touch", value = "touch" },
 ]
+
+# The textured ghost: the missing blocks' own models, added to the entity batch.
+[[injection]]
+id = "ghost"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_ghost_geometry"
+helper = "ghost.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "camera", ty = "glam::DVec3", value = "camera" },
+  { name = "out", ty = "&mut Vec<horizon_client::mesher::Vertex>", value = "&mut *out" },
+]

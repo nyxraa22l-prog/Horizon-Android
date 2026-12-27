@@ -6,16 +6,29 @@
 // running; touches outside it go to the game as usual. The file side is `litematica_schem`.
 use super::litematica_schem as schem;
 use super::*;
-use std::{cell::RefCell, path::PathBuf, time::Instant};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Instant,
+};
 
 pub(super) const ID: &str = "litematica";
-pub(super) const DESCRIPTION: &str = "Load a .litematic from config/litematica and see it as a ghost in the world. A panel moves, turns and hides it and lists the materials.";
+pub(super) const DESCRIPTION: &str = "Load a .litematic or .schem from config/litematica and see it as a ghost in the world. A panel moves, turns, mirrors and hides it and lists what is left to place.";
 pub(super) const KEY: &str = "panel";
-pub(super) const DEFAULT_KEY: &str = "key.keyboard.l";
+pub(super) const DEFAULT_KEY: &str = "key.keyboard.f10";
 
-/// Ghost boxes drawn at once, and how far from the camera (in blocks).
-const MAX_BOXES: usize = 900;
-const RADIUS: f64 = 40.0;
+/// Ghost boxes drawn at once (after neighbours of one colour are merged), and how far from the
+/// camera (in blocks).
+const MAX_BOXES: usize = 1800;
+const RADIUS: f64 = 64.0;
+/// How far one press of a move button goes; the Step button cycles these.
+const STEPS: [i32; 3] = [1, 5, 20];
+const FILTERS: [&str; 3] = ["All", "Missing", "Wrong"];
+const WRONG: u32 = 0xFFFF3030;
+/// Missing blocks drawn with their own textures at once (the exposed ones, nearest first).
+const GHOST_MAX: usize = 1500;
+const STYLES: [&str; 2] = ["Texture", "Lines"];
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
 
@@ -37,10 +50,45 @@ struct State {
     layer: Option<i32>,
     panel: bool,
     show_materials: bool,
+    /// The schematic flipped left to right (before it is turned).
+    mirror: bool,
+    /// Index into STEPS.
+    step: usize,
+    /// 0 all, 1 only what is missing, 2 only what is wrong.
+    filter: u8,
+    /// 0 the missing blocks with their own textures, 1 only wire boxes.
+    style: u8,
+    cache: Cache,
+    ghost: Ghost,
+    /// Blocks still to place per kind, over the whole schematic (while the material list is open).
+    remaining: HashMap<String, u32>,
+    remaining_at: Option<Instant>,
+    /// The ghost block the crosshair is on.
+    aim: String,
     status: String,
     hold: Option<Hold>,
     /// Fingers the panel took, so their moves and releases are the panel's too.
     owned: Vec<u64>,
+}
+
+type CacheKey = ([i32; 3], u8, bool, Option<i32>, u8, u8, [i32; 3]);
+
+/// The textured ghost: block models built relative to `base` (the camera at the last scan), moved
+/// to the camera each frame.
+#[derive(Default)]
+struct Ghost {
+    base: [f64; 3],
+    verts: Vec<horizon_client::mesher::Vertex>,
+}
+
+/// What the ghost looked like at the last scan; the scan runs a few times a second, not every frame.
+#[derive(Default)]
+struct Cache {
+    key: Option<CacheKey>,
+    at: Option<Instant>,
+    boxes: Vec<([i32; 3], [i32; 3], u32)>,
+    /// World cell -> (colour, palette id), for the blocks that are drawn or hidden by the filter.
+    cells: HashMap<[i32; 3], (u32, u16)>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +107,10 @@ enum Act {
     Toggle,
     Move(usize, i32),
     Rotate,
+    Mirror,
+    Step,
+    Filter,
+    Style,
     Here,
     LayerDown,
     LayerUp,
@@ -91,7 +143,7 @@ fn refresh(state: &mut State) {
         .map(|entries| {
             entries
                 .filter_map(|entry| entry.ok())
-                .filter(|entry| entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("litematic")))
+                .filter(|entry| entry.path().extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("litematic") || e.eq_ignore_ascii_case("schem")))
                 .filter_map(|entry| entry.file_name().into_string().ok())
                 .collect()
         })
@@ -133,6 +185,38 @@ fn read_file(path: &std::path::Path) -> std::result::Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Where the schematic was last put, kept next to the file so the next visit starts there.
+fn pos_path(name: &str) -> Option<PathBuf> {
+    Some(dir()?.join(format!("{name}.pos")))
+}
+
+fn save_pos(state: &State) {
+    let Some(name) = state.files.get(state.file) else { return };
+    if state.schematic.is_none() {
+        return;
+    }
+    if let Some(path) = pos_path(name) {
+        let o = state.origin;
+        let _ = std::fs::write(path, format!("{} {} {} {} {}", o[0], o[1], o[2], state.turns, u8::from(state.mirror)));
+    }
+}
+
+fn load_pos(name: &str) -> Option<([i32; 3], u8, bool)> {
+    let text = std::fs::read_to_string(pos_path(name)?).ok()?;
+    let n: Vec<i32> = text.split_whitespace().filter_map(|part| part.parse().ok()).collect();
+    if n.len() < 5 {
+        return None;
+    }
+    Some(([n[0], n[1], n[2]], (n[3].rem_euclid(4)) as u8, n[4] != 0))
+}
+
+/// Where a block of the schematic (`pos`, from its lowest corner) stands in the world.
+fn place(origin: [i32; 3], mirror: bool, turns: u8, size: [i32; 3], pos: [i32; 3]) -> [i32; 3] {
+    let pos = if mirror { [size[0] - 1 - pos[0], pos[1], pos[2]] } else { pos };
+    let local = schem::turn(pos, size, turns);
+    [0, 1, 2].map(|i| origin[i] + local[i])
+}
+
 fn feet(game: &Game<'_>) -> Option<[i32; 3]> {
     let eye = game.eye_position()?;
     Some([eye[0].floor() as i32, (eye[1] - 1.62).floor() as i32, eye[2].floor() as i32])
@@ -140,7 +224,7 @@ fn feet(game: &Game<'_>) -> Option<[i32; 3]> {
 
 fn load(game: &Game<'_>, state: &mut State) {
     let Some(name) = state.files.get(state.file).cloned() else {
-        state.status = "No file: put a .litematic in config/litematica".into();
+        state.status = "No file: put a .litematic or .schem in config/litematica".into();
         return;
     };
     let result = dir()
@@ -154,9 +238,17 @@ fn load(game: &Game<'_>, state: &mut State) {
             state.expected = loaded.palette.iter().map(|name| expected_state(game, name)).collect();
             state.schematic = Some(loaded);
             state.turns = 0;
+            state.mirror = false;
             state.layer = None;
             state.visible = true;
-            if let Some(at) = feet(game) {
+            state.remaining.clear();
+            state.remaining_at = None;
+            state.cache.key = None;
+            if let Some((origin, turns, mirror)) = load_pos(&name) {
+                state.origin = origin;
+                state.turns = turns;
+                state.mirror = mirror;
+            } else if let Some(at) = feet(game) {
                 state.origin = at;
             }
         }
@@ -187,7 +279,11 @@ fn act(game: &Game<'_>, action: Act) {
                 load(game, state);
             }
             Act::Toggle => state.visible = !state.visible,
-            Act::Move(axis, step) => state.origin[axis] += step,
+            Act::Move(axis, sign) => state.origin[axis] += sign * STEPS[state.step % STEPS.len()],
+            Act::Mirror => state.mirror = !state.mirror,
+            Act::Step => state.step = (state.step + 1) % STEPS.len(),
+            Act::Filter => state.filter = (state.filter + 1) % FILTERS.len() as u8,
+            Act::Style => state.style = (state.style + 1) % STYLES.len() as u8,
             Act::Rotate => state.turns = (state.turns + 1) % 4,
             Act::Here => {
                 if let Some(at) = feet(game) {
@@ -215,9 +311,12 @@ fn act(game: &Game<'_>, action: Act) {
                 refresh(state);
                 state.panel = true;
                 if state.files.is_empty() {
-                    state.status = "Put .litematic files in config/litematica".into();
+                    state.status = "Put .litematic or .schem files in config/litematica".into();
                 }
             }
+        }
+        if matches!(action, Act::Move(..) | Act::Rotate | Act::Mirror | Act::Here) {
+            save_pos(state);
         }
     });
 }
@@ -232,8 +331,60 @@ pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
     }
 }
 
+/// Neighbouring cells of one colour become one box: a wall is a few boxes, not hundreds.
+fn merge(cells: &HashMap<[i32; 3], (u32, u16)>, only_wrong: bool) -> Vec<([i32; 3], [i32; 3], u32)> {
+    let mut keys: Vec<[i32; 3]> = cells.iter().filter(|(_, c)| !only_wrong || c.0 == WRONG).map(|(p, _)| *p).collect();
+    keys.sort_by_key(|p| (p[1], p[2], p[0]));
+    let mut used: HashSet<[i32; 3]> = HashSet::new();
+    let mut out = Vec::new();
+    for p in keys {
+        if used.contains(&p) {
+            continue;
+        }
+        let color = cells[&p].0;
+        let same = |q: [i32; 3], used: &HashSet<[i32; 3]>| !used.contains(&q) && cells.get(&q).is_some_and(|c| c.0 == color);
+        let mut dx = 1;
+        while dx < 32 && same([p[0] + dx, p[1], p[2]], &used) {
+            dx += 1;
+        }
+        let mut dz = 1;
+        while dz < 32 && (0..dx).all(|i| same([p[0] + i, p[1], p[2] + dz], &used)) {
+            dz += 1;
+        }
+        let mut dy = 1;
+        while dy < 32 && (0..dx).all(|i| (0..dz).all(|k| same([p[0] + i, p[1] + dy, p[2] + k], &used))) {
+            dy += 1;
+        }
+        for i in 0..dx {
+            for j in 0..dy {
+                for k in 0..dz {
+                    used.insert([p[0] + i, p[1] + j, p[2] + k]);
+                }
+            }
+        }
+        out.push((p, [dx, dy, dz], color));
+    }
+    out
+}
+
+/// The textured ghost, once a frame: the missing blocks' own models, moved to the camera.
+pub(super) fn ghost_geometry(game: &Game<'_>, camera: [f64; 3], out: &mut Vec<horizon_client::mesher::Vertex>) {
+    if !game.native_on(ID) || !game.native_window() {
+        return;
+    }
+    STATE.with(|cell| {
+        let Ok(state) = cell.try_borrow() else { return };
+        if !state.visible || state.style != 0 || state.ghost.verts.is_empty() {
+            return;
+        }
+        let by = [0, 1, 2].map(|i| (state.ghost.base[i] - camera[i]) as f32);
+        game.mark_translucent_entity(out.len(), "");
+        out.extend(state.ghost.verts.iter().map(|v| horizon_client::mesher::Vertex { pos: [v.pos[0] + by[0], v.pos[1] + by[1], v.pos[2] + by[2]], ..*v }));
+    });
+}
+
 /// The ghost, once a frame: wire boxes near the camera for the blocks still to place, and the
-/// schematic's outline.
+/// schematic's outline. The scan of the schematic runs a few times a second and is kept.
 pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_client::gizmos::Line>) {
     if !game.native_on(ID) || !game.native_window() {
         return;
@@ -241,80 +392,155 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
         let state = &mut *state;
+        state.aim.clear();
         if !state.visible {
             return;
         }
         let Some(schematic) = state.schematic.as_ref() else { return };
-        let origin = state.origin;
-        let size = schem::turned_size(schematic.size, state.turns);
+        let (origin, turns, mirror, layer, filter, style) = (state.origin, state.turns, state.mirror, state.layer, state.filter, state.style);
+        let size = schem::turned_size(schematic.size, turns);
+        let key: CacheKey = (origin, turns, mirror, layer, filter, style, [0, 1, 2].map(|i| (camera[i] / 6.0).floor() as i32));
+        let stale = state.cache.key != Some(key) || state.cache.at.is_none_or(|at| at.elapsed().as_millis() >= 400);
+        if stale {
+            let colors: Vec<u32> = schematic.palette.iter().map(|name| schem::ghost_color(name, 0xFF)).collect();
+            let mut cells: HashMap<[i32; 3], (u32, u16)> = HashMap::new();
+            let (mut missing, mut wrong) = (0u32, 0u32);
+            let mut missing_cells: Vec<([i32; 3], u16)> = Vec::new();
+            for block in &schematic.blocks {
+                if layer.is_some_and(|layer| layer != block.pos[1]) {
+                    continue;
+                }
+                let at = place(origin, mirror, turns, schematic.size, block.pos);
+                let (dx, dy, dz) = (f64::from(at[0]) + 0.5 - camera[0], f64::from(at[1]) + 0.5 - camera[1], f64::from(at[2]) + 0.5 - camera[2]);
+                if dx * dx + dy * dy + dz * dz > RADIUS * RADIUS {
+                    continue;
+                }
+                let in_world = game.world.block(at[0], at[1], at[2]);
+                if state.expected.get(usize::from(block.id)).copied().flatten() == Some(in_world) {
+                    continue;
+                }
+                let is_missing = in_world == game.world.air;
+                if is_missing {
+                    missing += 1;
+                } else {
+                    wrong += 1;
+                }
+                if (filter == 1 && !is_missing) || (filter == 2 && is_missing) {
+                    continue;
+                }
+                let color = if is_missing { colors.get(usize::from(block.id)).copied().unwrap_or(0xFFFFFFFF) } else { WRONG };
+                cells.insert(at, (color, block.id));
+                if is_missing && style == 0 && state.expected.get(usize::from(block.id)).copied().flatten().is_some() {
+                    missing_cells.push((at, block.id));
+                }
+            }
+            let mut boxes = merge(&cells, style == 0);
+            let distance = |b: &([i32; 3], [i32; 3], u32)| {
+                let c = [0, 1, 2].map(|i| f64::from(b.0[i]) + f64::from(b.1[i]) / 2.0 - camera[i]);
+                c[0] * c[0] + c[1] * c[1] + c[2] * c[2]
+            };
+            boxes.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            boxes.truncate(MAX_BOXES);
+            state.missing = missing;
+            state.wrong = wrong;
+            // The textured ghost: only the missing blocks with a side open to the air.
+            let solid: HashSet<[i32; 3]> = missing_cells.iter().map(|c| c.0).collect();
+            let mut shown: Vec<([i32; 3], u16)> = missing_cells
+                .iter()
+                .copied()
+                .filter(|(p, _)| [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].iter().any(|d| !solid.contains(&[p[0] + d[0], p[1] + d[1], p[2] + d[2]])))
+                .collect();
+            let near = |p: &[i32; 3]| {
+                let d = [0, 1, 2].map(|i| f64::from(p[i]) + 0.5 - camera[i]);
+                d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+            };
+            shown.sort_by(|a, b| near(&a.0).total_cmp(&near(&b.0)));
+            shown.truncate(GHOST_MAX);
+            let mut verts: Vec<horizon_client::mesher::Vertex> = Vec::new();
+            for (at, id) in &shown {
+                let Some(Some(block_state)) = state.expected.get(usize::from(*id)).copied() else { continue };
+                let by = glam::Vec3::new((f64::from(at[0]) - camera[0]) as f32, (f64::from(at[1]) - camera[1]) as f32, (f64::from(at[2]) - camera[2]) as f32);
+                let light = horizon_client::block_entity_render::vertex_light(game.world.light(at[0], at[1], at[2]));
+                game.block_model_vertices(block_state, 42, glam::Mat4::from_translation(by), light, true, &mut verts);
+            }
+            // See-through: about two thirds opaque.
+            for v in &mut verts {
+                v.color = (v.color & 0x00FF_FFFF) | 0xAA00_0000;
+            }
+            state.ghost = Ghost { base: camera, verts };
+            state.cache = Cache { key: Some(key), at: Some(Instant::now()), boxes, cells };
+        }
+        // The whole list of what is left, only while the material list is open.
+        if state.show_materials && state.remaining_at.is_none_or(|at| at.elapsed().as_millis() >= 2000) {
+            let mut left: HashMap<String, u32> = HashMap::new();
+            for block in &schematic.blocks {
+                let at = place(origin, mirror, turns, schematic.size, block.pos);
+                if state.expected.get(usize::from(block.id)).copied().flatten() == Some(game.world.block(at[0], at[1], at[2])) {
+                    continue;
+                }
+                if let Some(name) = schematic.palette.get(usize::from(block.id)) {
+                    *left.entry(schem::short_name(name).to_owned()).or_insert(0) += 1;
+                }
+            }
+            state.remaining = left;
+            state.remaining_at = Some(Instant::now());
+        }
+        // The ghost block under the crosshair.
+        let forward = game.forward();
+        let mut t = 0.5;
+        while t <= 24.0 {
+            let cell = [0, 1, 2].map(|i| (camera[i] + forward[i] * t).floor() as i32);
+            if let Some((color, id)) = state.cache.cells.get(&cell) {
+                let name = schematic.palette.get(usize::from(*id)).map_or("?", |state| schem::short_name(state));
+                state.aim = format!("{} ({})", name.replace('_', " "), if *color == WRONG { "wrong block here" } else { "missing" });
+                break;
+            }
+            t += 0.25;
+        }
         let mut gizmos = horizon_client::gizmos::Gizmos::default();
         let low = origin.map(f64::from);
         gizmos.cuboid(low, [0, 1, 2].map(|i| low[i] + f64::from(size[i])), 0xFF33DDFF, 2.0);
-        let colors: Vec<u32> = schematic.palette.iter().map(|name| schem::ghost_color(name, 0xFF)).collect();
-        let (mut missing, mut wrong, mut drawn) = (0u32, 0u32, 0usize);
-        for block in &schematic.blocks {
-            if state.layer.is_some_and(|layer| layer != block.pos[1]) {
-                continue;
-            }
-            let local = schem::turn(block.pos, schematic.size, state.turns);
-            let at = [0, 1, 2].map(|i| origin[i] + local[i]);
-            let min = at.map(f64::from);
-            let (dx, dy, dz) = (min[0] + 0.5 - camera[0], min[1] + 0.5 - camera[1], min[2] + 0.5 - camera[2]);
-            if dx * dx + dy * dy + dz * dz > RADIUS * RADIUS {
-                continue;
-            }
-            let in_world = game.world.block(at[0], at[1], at[2]);
-            let wanted = state.expected.get(usize::from(block.id)).copied().flatten();
-            let color = if wanted == Some(in_world) {
-                continue;
-            } else if in_world == game.world.air {
-                missing += 1;
-                colors.get(usize::from(block.id)).copied().unwrap_or(0xFFFFFFFF)
-            } else {
-                wrong += 1;
-                0xFFFF3030
-            };
-            if drawn < MAX_BOXES {
-                // A little smaller than the block, so it does not flicker against a real one.
-                gizmos.cuboid([min[0] + 0.04, min[1] + 0.04, min[2] + 0.04], [min[0] + 0.96, min[1] + 0.96, min[2] + 0.96], color, 1.5);
-                drawn += 1;
-            }
+        for (min, extent, color) in &state.cache.boxes {
+            let lo = min.map(f64::from);
+            // A little smaller than the blocks, so it does not flicker against a real one.
+            gizmos.cuboid([lo[0] + 0.04, lo[1] + 0.04, lo[2] + 0.04], [0, 1, 2].map(|i| lo[i] + f64::from(extent[i]) - 0.04), *color, 1.5);
         }
-        state.missing = missing;
-        state.wrong = wrong;
         lines.extend(gizmos.lines);
     });
 }
 
 // ---- the panel ----
 
-fn entry_rect(w: f32, h: f32) -> [f32; 4] {
-    [w - 48.0, (h * 0.42).max(40.0) + 22.0, 44.0, 18.0]
-}
-
-const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 168.0];
+const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 198.0];
 
 fn materials_rect(w: f32) -> [f32; 4] {
     [(w - 156.0).max(0.0), 20.0, 152.0, 14.0 + MATERIAL_LINES as f32 * 10.0]
 }
 
 const MATERIAL_LINES: usize = 12;
+const ROWS_Y: f32 = 76.0;
 
 fn items(state: &State) -> Vec<Item> {
     let mut items = Vec::new();
-    let rows: [[(Act, String, bool); 3]; 5] = [
+    let rows: [[(Act, String, bool); 3]; 6] = [
         [(Act::FilePrev, "< File".into(), false), (Act::FileNext, "File >".into(), false), (Act::Load, "Load".into(), false)],
         [(Act::Move(0, -1), "X -".into(), false), (Act::Move(0, 1), "X +".into(), false), (Act::Toggle, (if state.visible { "Hide" } else { "Show" }).into(), !state.visible)],
         [(Act::Move(1, -1), "Y -".into(), false), (Act::Move(1, 1), "Y +".into(), false), (Act::Rotate, "Rotate".into(), false)],
         [(Act::Move(2, -1), "Z -".into(), false), (Act::Move(2, 1), "Z +".into(), false), (Act::Here, "Here".into(), false)],
         [(Act::LayerDown, "Layer -".into(), false), (Act::LayerUp, "Layer +".into(), false), (Act::Materials, "Materials".into(), state.show_materials)],
+        [
+            (Act::Mirror, "Mirror".into(), state.mirror),
+            (Act::Step, format!("Step x{}", STEPS[state.step % STEPS.len()]), state.step != 0),
+            (Act::Filter, FILTERS[usize::from(state.filter) % FILTERS.len()].into(), state.filter != 0),
+        ],
     ];
     for (row, cells) in rows.into_iter().enumerate() {
         for (col, (action, label, on)) in cells.into_iter().enumerate() {
-            items.push(Item { rect: [8.0 + col as f32 * 66.0, 66.0 + row as f32 * 20.0, 64.0, 18.0], act: action, label, on });
+            items.push(Item { rect: [8.0 + col as f32 * 66.0, ROWS_Y + row as f32 * 20.0, 64.0, 18.0], act: action, label, on });
         }
     }
-    items.push(Item { rect: [8.0, 166.0, 196.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
+    items.push(Item { rect: [8.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Style, label: STYLES[usize::from(state.style) % STYLES.len()].into(), on: state.style != 0 });
+    items.push(Item { rect: [74.0, ROWS_Y + 120.0, 130.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
     items
 }
 
@@ -350,11 +576,6 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
         return 0;
     }
     if !open {
-        if entry_visible(game) && hit(entry_rect(b.width, b.height), p) {
-            act(game, Act::Open);
-            STATE.with(|cell| cell.borrow_mut().owned.push(t.id));
-            return 1;
-        }
         return 0;
     }
     if !game.native_playing() {
@@ -401,16 +622,19 @@ fn button(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, item: &Ite
     game.native_text(batch, &item.label, [x + (w - width) / 2.0, y + (h - 8.0) / 2.0], 0xFFFFFF, true);
 }
 
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_owned()
-    } else {
-        let head: String = text.chars().take(max.saturating_sub(1)).collect();
-        format!("{head}~")
+/// The text cut to fit `max` GUI pixels.
+fn clip_w(game: &Game<'_>, text: &str, max: f32) -> String {
+    if game.native_text_width(text) <= max {
+        return text.to_owned();
     }
+    let mut out: String = text.to_owned();
+    while !out.is_empty() && game.native_text_width(&format!("{out}~")) > max {
+        out.pop();
+    }
+    format!("{out}~")
 }
 
-/// Drawn after the whole GUI: the entry button while playing, the panel while it is open.
+/// Drawn after the whole GUI: the ghost block's name at the crosshair, and the panel while it is open.
 pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     if !game.native_on(ID) || !game.native_window() || game.player.is_none() {
         return;
@@ -418,9 +642,12 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     let (w, h) = (batch.width, batch.height);
     let open = STATE.with(|cell| cell.borrow().panel);
     if !open {
-        if entry_visible(game) {
-            let item = Item { rect: entry_rect(w, h), act: Act::Open, label: "Lit".into(), on: false };
-            button(game, batch, &item, false);
+        let aim = STATE.with(|cell| cell.borrow().aim.clone());
+        if !aim.is_empty() && entry_visible(game) {
+            let width = game.native_text_width(&aim);
+            let (x, y) = ((w - width) / 2.0, h / 2.0 + 16.0);
+            game.native_fill(batch, [x - 3.0, y - 2.0, width + 6.0, 12.0], 0x80000000);
+            game.native_text(batch, &aim, [x, y], 0xFFFFFF, true);
         }
         return;
     }
@@ -441,31 +668,40 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     }
     let (items, held, lines, materials) = STATE.with(|cell| {
         let s = cell.borrow();
+        let count = if s.files.len() > 1 { format!("  {}/{}", s.file + 1, s.files.len()) } else { String::new() };
         let file = match s.files.get(s.file) {
-            Some(name) => format!("{} ({}/{})", clip(name.trim_end_matches(".litematic"), 22), s.file + 1, s.files.len()),
+            Some(name) => {
+                let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+                format!("{}{count}", clip_w(game, stem, 196.0 - game.native_text_width(&count)))
+            }
             None => "No files".to_owned(),
         };
-        let info = match (&s.schematic, placed(&s)) {
-            (Some(schematic), Some((origin, _))) => format!(
-                "{}x{}x{}  at {} {} {}  turn {}  layer {}",
-                schematic.size[0],
-                schematic.size[1],
-                schematic.size[2],
-                origin[0],
-                origin[1],
-                origin[2],
-                u32::from(s.turns) * 90,
-                s.layer.map_or("all".to_owned(), |l| (l + 1).to_string())
+        let (place_line, view_line) = match (&s.schematic, placed(&s)) {
+            (Some(schematic), Some((origin, _))) => (
+                format!("{}x{}x{}  at {} {} {}", schematic.size[0], schematic.size[1], schematic.size[2], origin[0], origin[1], origin[2]),
+                format!("turn {}  layer {}{}", u32::from(s.turns) * 90, s.layer.map_or("all".to_owned(), |l| (l + 1).to_string()), if s.mirror { "  mirrored" } else { "" }),
             ),
-            _ => "Nothing loaded".to_owned(),
+            _ => ("Nothing loaded".to_owned(), String::new()),
         };
-        let mats: Vec<(String, u32)> = if s.show_materials { s.materials.iter().take(MATERIAL_LINES).cloned().collect() } else { Vec::new() };
+        let mats: Vec<(String, u32, u32)> = if s.show_materials {
+            let mut list: Vec<(String, u32, u32)> = s
+                .materials
+                .iter()
+                .map(|(name, total)| (name.clone(), *total, if s.remaining_at.is_some() { s.remaining.get(name).copied().unwrap_or(0) } else { *total }))
+                .collect();
+            list.sort_by(|a, b| (b.2 == 0).cmp(&(a.2 == 0)).reverse().then(b.2.cmp(&a.2)));
+            list.truncate(MATERIAL_LINES);
+            list
+        } else {
+            Vec::new()
+        };
         let near = if s.schematic.is_some() { format!("Near: {} missing, {} wrong", s.missing, s.wrong) } else { String::new() };
-        (items(&s), s.hold.map(|hold| hold.act), [file, clip(&info, 40), near, clip(&s.status, 40)], mats)
+        (items(&s), s.hold.map(|hold| hold.act), [file, place_line, view_line, near, s.status.clone()], mats)
     });
     game.native_fill(batch, [PANEL[0], PANEL[1], PANEL[2], PANEL[3] + 2.0], 0xA0000000);
     for (n, line) in lines.iter().enumerate() {
-        game.native_text(batch, line, [8.0, 23.0 + n as f32 * 10.0], if n == 0 { 0xFFFFFF } else { 0xB8C0CC }, true);
+        let text = clip_w(game, line, 198.0);
+        game.native_text(batch, &text, [8.0, 23.0 + n as f32 * 10.0], if n == 0 { 0xFFFFFF } else { 0xB8C0CC }, true);
     }
     for item in &items {
         button(game, batch, item, held == Some(item.act));
@@ -473,10 +709,11 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     if !materials.is_empty() {
         let rect = materials_rect(w);
         game.native_fill(batch, rect, 0xA0000000);
-        game.native_text(batch, "Materials", [rect[0] + 4.0, rect[1] + 3.0], 0xFFFFFF, true);
-        for (n, (name, count)) in materials.iter().enumerate() {
-            let line = format!("{count} {}", clip(name, 18));
-            game.native_text(batch, &line, [rect[0] + 4.0, rect[1] + 14.0 + n as f32 * 10.0], 0xB8C0CC, true);
+        game.native_text(batch, "Left / total", [rect[0] + 4.0, rect[1] + 3.0], 0xFFFFFF, true);
+        for (n, (name, total, left)) in materials.iter().enumerate() {
+            let (line, color) = if *left == 0 { (format!("ok {}", name.replace('_', " ")), 0x66DD66) } else { (format!("{left}/{total} {}", name.replace('_', " ")), 0xB8C0CC) };
+            let text = clip_w(game, &line, rect[2] - 8.0);
+            game.native_text(batch, &text, [rect[0] + 4.0, rect[1] + 14.0 + n as f32 * 10.0], color, true);
         }
     }
 }
