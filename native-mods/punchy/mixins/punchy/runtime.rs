@@ -2051,8 +2051,7 @@ fn edit_perform(game: &mut Game<'_>, act: EditAct) {
     }
 }
 
-/// One finger on the screen. 0: not ours. 1: taken. 2: taken, and the game's own touch controls
-/// must let go of what they hold (the edit mode just started).
+/// One finger on the screen. 0: not ours. 1: taken.
 pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
     use winit::event::TouchPhase;
     if !game.native_window() {
@@ -2069,7 +2068,10 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
         }
         if edit_hit(edit_entry_rect(b.width, b.height), p) {
             edit_enter(game);
-            return 2;
+            // Whatever the game's touch controls hold (the stick, a held key) is let go.
+            #[cfg(target_os = "android")]
+            game.android_release_touch_keys(true);
+            return 1;
         }
         return 0;
     }

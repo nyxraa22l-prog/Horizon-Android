@@ -2032,6 +2032,14 @@ impl Game<'_> {
     pub(super) fn native_mod_screen(&self) -> Option<&str> {
         None
     }
+    /// A finger on the playing screen, before the touch controls see it: a mod that draws its own
+    /// buttons over the game injects here (HEAD, cancellable) and breaks with `true` to take it.
+    /// LumiNyx's own hook point (a function with no `cfg`, so mods can name it); the caller only
+    /// exists on Android.
+    pub(super) fn mods_claim_touch(&mut self, touch: &winit::event::Touch) -> bool {
+        let _ = touch;
+        false
+    }
     pub(super) fn native_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         super::android_bundled::native_hud(self, batch, corners);
         mod_api::dispatch_hud(self, mod_api::mods(), batch, corners);

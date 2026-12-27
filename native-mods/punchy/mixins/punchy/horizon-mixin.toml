@@ -133,7 +133,7 @@ bindings = [
 id = "edit_touch"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::android_input::Game<'_>::android_aux_touch"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_touch"
 helper = "touch.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },

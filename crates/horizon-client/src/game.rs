@@ -16959,6 +16959,9 @@ impl Game<'_> {
                 }
                 return;
             }
+            if self.mods_claim_touch(touch) {
+                return;
+            }
             match self.android_aux_touch(touch, event_loop, id) {
                 Ok(true) => return,
                 Ok(false) => {}

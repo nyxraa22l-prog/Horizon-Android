@@ -1,15 +1,12 @@
 // The in-game hand editor takes the touches while it is open (and its entry button's).
-// Cancels the original `android_aux_touch`; `Ok(true)` is "taken".
+// Breaks with `true` when it took the touch, which skips the game's own touch controls.
 fn touch_punchy(
     game: &mut crate::game::Game<'_>,
     touch: &winit::event::Touch,
-) -> std::ops::ControlFlow<Result<bool>> {
-    match crate::game::punchy::touch(game, touch) {
-        0 => std::ops::ControlFlow::Continue(()),
-        1 => std::ops::ControlFlow::Break(Ok(true)),
-        _ => {
-            game.android_release_touch_keys(true);
-            std::ops::ControlFlow::Break(Ok(true))
-        }
+) -> std::ops::ControlFlow<bool> {
+    if crate::game::punchy::touch(game, touch) == 0 {
+        std::ops::ControlFlow::Continue(())
+    } else {
+        std::ops::ControlFlow::Break(true)
     }
 }
