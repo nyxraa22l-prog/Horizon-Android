@@ -95,7 +95,7 @@ fn refresh(state: &mut State) {
     state.files = files;
 }
 
-fn read_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+fn read_file(path: &std::path::Path) -> std::result::Result<Vec<u8>, String> {
     use std::io::Read;
     let raw = std::fs::read(path).map_err(|error| error.to_string())?;
     if raw.len() > 96 << 20 {
