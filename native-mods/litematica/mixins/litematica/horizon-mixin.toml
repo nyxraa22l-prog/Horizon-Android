@@ -48,16 +48,16 @@ bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
 ]
 
-# The ghost, drawn in the world each frame.
+# The ghost: wire boxes added to the frame's debug lines.
 [[injection]]
-id = "world"
+id = "frame"
 kind = "HEAD"
-target = "horizon_client::game::native_hooks::Game<'_>::native_world_primitives"
-helper = "world.rs"
+target = "horizon_client::game::native_visuals::Game<'_>::native_frame_visuals"
+helper = "frame.rs"
 bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
-  { name = "camera", ty = "[f64; 3]", value = "camera" },
-  { name = "primitives", ty = "&mut horizon_client::mod_api::WorldPrimitives", value = "&mut *primitives" },
+  { name = "camera", ty = "glam::DVec3", value = "camera" },
+  { name = "lines", ty = "&mut Vec<horizon_client::gizmos::Line>", value = "&mut *lines" },
 ]
 
 # The panel and its entry button, drawn after the whole GUI.

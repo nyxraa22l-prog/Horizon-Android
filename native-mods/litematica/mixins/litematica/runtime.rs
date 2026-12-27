@@ -1,7 +1,8 @@
 // Litematica (core): load a `.litematic` from `config/litematica/` and see it as a ghost in the
-// world while you build. The ghost is translucent boxes, one colour per kind of block, drawn
-// through the game's own world primitives; a panel of buttons moves, turns and hides it and shows
-// the material list. The panel sits on the playing screen and is not a screen, so the game keeps
+// world while you build. The ghost is wire boxes, one colour per kind of block, drawn through the
+// game's own debug lines (`native_frame_visuals`); a block that is already right in the world
+// draws nothing, a wrong one is red. A panel of buttons moves, turns and hides it and shows the
+// material list. The panel sits on the playing screen and is not a screen, so the game keeps
 // running; touches outside it go to the game as usual. The file side is `litematica_schem`.
 use super::litematica_schem as schem;
 use super::*;
@@ -13,7 +14,7 @@ pub(super) const KEY: &str = "panel";
 pub(super) const DEFAULT_KEY: &str = "key.keyboard.l";
 
 /// Ghost boxes drawn at once, and how far from the camera (in blocks).
-const MAX_BOXES: usize = 5000;
+const MAX_BOXES: usize = 900;
 const RADIUS: f64 = 40.0;
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
@@ -24,6 +25,11 @@ struct State {
     file: usize,
     schematic: Option<schem::Schematic>,
     materials: Vec<(String, u32)>,
+    /// The world's block state each palette entry stands for (None: the game has no such block).
+    expected: Vec<Option<horizon_world::registry::BlockStateId>>,
+    /// Near the camera, as of the last frame: blocks still missing, and blocks that are wrong.
+    missing: u32,
+    wrong: u32,
     origin: [i32; 3],
     turns: u8,
     visible: bool,
@@ -95,6 +101,24 @@ fn refresh(state: &mut State) {
     state.files = files;
 }
 
+/// The block state of a palette entry (`minecraft:oak_stairs[facing=north]`) in this game.
+fn expected_state(game: &Game<'_>, text: &str) -> Option<horizon_world::registry::BlockStateId> {
+    let registry = &game.pack.assets.registry;
+    let (base, properties) = match text.split_once('[') {
+        Some((base, rest)) => (base, rest.trim_end_matches(']')),
+        None => (text, ""),
+    };
+    let mut state = registry.default_state(base).and_then(|id| registry.state(id)).cloned()?;
+    for pair in properties.split(',').filter(|pair| !pair.is_empty()) {
+        if let Some((key, value)) = pair.split_once('=')
+            && let Some(slot) = state.properties.get_mut(key)
+        {
+            *slot = value.to_owned();
+        }
+    }
+    registry.id(&state)
+}
+
 fn read_file(path: &std::path::Path) -> std::result::Result<Vec<u8>, String> {
     use std::io::Read;
     let raw = std::fs::read(path).map_err(|error| error.to_string())?;
@@ -127,6 +151,7 @@ fn load(game: &Game<'_>, state: &mut State) {
         Ok(loaded) => {
             state.status = format!("Loaded {}: {} blocks", name, loaded.blocks.len());
             state.materials = schem::materials(&loaded);
+            state.expected = loaded.palette.iter().map(|name| expected_state(game, name)).collect();
             state.schematic = Some(loaded);
             state.turns = 0;
             state.layer = None;
@@ -207,40 +232,57 @@ pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
     }
 }
 
-/// The ghost, once a frame: translucent boxes near the camera and the schematic's outline.
-pub(super) fn primitives(game: &Game<'_>, camera: [f64; 3], out: &mut horizon_client::mod_api::WorldPrimitives) {
+/// The ghost, once a frame: wire boxes near the camera for the blocks still to place, and the
+/// schematic's outline.
+pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_client::gizmos::Line>) {
     if !game.native_on(ID) || !game.native_window() {
         return;
     }
     STATE.with(|cell| {
-        let state = cell.borrow();
+        let mut state = cell.borrow_mut();
+        let state = &mut *state;
         if !state.visible {
             return;
         }
         let Some(schematic) = state.schematic.as_ref() else { return };
-        let Some((origin, size)) = placed(&state) else { return };
+        let origin = state.origin;
+        let size = schem::turned_size(schematic.size, state.turns);
+        let mut gizmos = horizon_client::gizmos::Gizmos::default();
         let low = origin.map(f64::from);
-        out.box_outline(low, [0, 1, 2].map(|i| low[i] + f64::from(size[i])), 0xFF33DDFF, 2.0);
-        let colors: Vec<u32> = schematic.palette.iter().map(|name| schem::ghost_color(name, 0x66)).collect();
-        let mut drawn = 0;
+        gizmos.cuboid(low, [0, 1, 2].map(|i| low[i] + f64::from(size[i])), 0xFF33DDFF, 2.0);
+        let colors: Vec<u32> = schematic.palette.iter().map(|name| schem::ghost_color(name, 0xFF)).collect();
+        let (mut missing, mut wrong, mut drawn) = (0u32, 0u32, 0usize);
         for block in &schematic.blocks {
             if state.layer.is_some_and(|layer| layer != block.pos[1]) {
                 continue;
             }
             let local = schem::turn(block.pos, schematic.size, state.turns);
-            let min = [0, 1, 2].map(|i| f64::from(origin[i] + local[i]));
+            let at = [0, 1, 2].map(|i| origin[i] + local[i]);
+            let min = at.map(f64::from);
             let (dx, dy, dz) = (min[0] + 0.5 - camera[0], min[1] + 0.5 - camera[1], min[2] + 0.5 - camera[2]);
             if dx * dx + dy * dy + dz * dz > RADIUS * RADIUS {
                 continue;
             }
-            let color = colors.get(usize::from(block.id)).copied().unwrap_or(0x66FFFFFF);
-            // A little smaller than the block, so it does not flicker against a real one.
-            out.filled_box([min[0] + 0.04, min[1] + 0.04, min[2] + 0.04], [min[0] + 0.96, min[1] + 0.96, min[2] + 0.96], color);
-            drawn += 1;
-            if drawn >= MAX_BOXES {
-                break;
+            let in_world = game.world.block(at[0], at[1], at[2]);
+            let wanted = state.expected.get(usize::from(block.id)).copied().flatten();
+            let color = if wanted == Some(in_world) {
+                continue;
+            } else if in_world == game.world.air {
+                missing += 1;
+                colors.get(usize::from(block.id)).copied().unwrap_or(0xFFFFFFFF)
+            } else {
+                wrong += 1;
+                0xFFFF3030
+            };
+            if drawn < MAX_BOXES {
+                // A little smaller than the block, so it does not flicker against a real one.
+                gizmos.cuboid([min[0] + 0.04, min[1] + 0.04, min[2] + 0.04], [min[0] + 0.96, min[1] + 0.96, min[2] + 0.96], color, 1.5);
+                drawn += 1;
             }
         }
+        state.missing = missing;
+        state.wrong = wrong;
+        lines.extend(gizmos.lines);
     });
 }
 
@@ -250,7 +292,7 @@ fn entry_rect(w: f32, h: f32) -> [f32; 4] {
     [w - 48.0, (h * 0.42).max(40.0) + 22.0, 44.0, 18.0]
 }
 
-const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 158.0];
+const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 168.0];
 
 fn materials_rect(w: f32) -> [f32; 4] {
     [(w - 156.0).max(0.0), 20.0, 152.0, 14.0 + MATERIAL_LINES as f32 * 10.0]
@@ -269,10 +311,10 @@ fn items(state: &State) -> Vec<Item> {
     ];
     for (row, cells) in rows.into_iter().enumerate() {
         for (col, (action, label, on)) in cells.into_iter().enumerate() {
-            items.push(Item { rect: [8.0 + col as f32 * 66.0, 56.0 + row as f32 * 20.0, 64.0, 18.0], act: action, label, on });
+            items.push(Item { rect: [8.0 + col as f32 * 66.0, 66.0 + row as f32 * 20.0, 64.0, 18.0], act: action, label, on });
         }
     }
-    items.push(Item { rect: [8.0, 156.0, 196.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
+    items.push(Item { rect: [8.0, 166.0, 196.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
     items
 }
 
@@ -418,7 +460,8 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
             _ => "Nothing loaded".to_owned(),
         };
         let mats: Vec<(String, u32)> = if s.show_materials { s.materials.iter().take(MATERIAL_LINES).cloned().collect() } else { Vec::new() };
-        (items(&s), s.hold.map(|hold| hold.act), [file, clip(&info, 40), clip(&s.status, 40)], mats)
+        let near = if s.schematic.is_some() { format!("Near: {} missing, {} wrong", s.missing, s.wrong) } else { String::new() };
+        (items(&s), s.hold.map(|hold| hold.act), [file, clip(&info, 40), near, clip(&s.status, 40)], mats)
     });
     game.native_fill(batch, [PANEL[0], PANEL[1], PANEL[2], PANEL[3] + 2.0], 0xA0000000);
     for (n, line) in lines.iter().enumerate() {

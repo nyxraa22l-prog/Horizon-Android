@@ -211,6 +211,7 @@ mod native_entities;
 mod native_explosions;
 mod native_falling;
 mod native_hooks;
+mod native_move;
 #[cfg(target_os = "android")]
 use android_bundled::{
     official_minimap, official_recipes, official_recipes_glue, official_voicechat, official_zoom,
@@ -6989,6 +6990,12 @@ impl Game<'_> {
         self.sync_player_body();
         // Read before `player` borrows `self` mutably.
         let dialog = self.dialog_open();
+        // A mod (Freecam) may take the movement controls for itself: read here, before `player`
+        // borrows `self`, and when it zeroes them the character stands still this tick.
+        let move_taken = self.mods_take_movement(
+            self.screen == Screen::Playing && self.sleeping.is_none() && !dialog,
+            stick,
+        );
         let Some(player) = self.player.as_mut() else {
             // A dedicated server has no local player: the world still runs.
             if self.options.dedicated.is_some() {
@@ -7005,7 +7012,8 @@ impl Game<'_> {
             return Ok(());
         }
         let playing = self.screen == Screen::Playing && self.sleeping.is_none() && !dialog;
-        let held = |k| playing && self.keys.contains(&k);
+        let moving = playing && !move_taken;
+        let held = |k| moving && self.keys.contains(&k);
         let keys = Keys {
             forward: held(KeyCode::KeyW),
             backward: held(KeyCode::KeyS),
@@ -7016,7 +7024,7 @@ impl Game<'_> {
             sprint: held(KeyCode::ControlLeft),
             analog: None,
         }
-        .with_stick(stick.filter(|_| playing));
+        .with_stick(stick.filter(|_| moving));
         self.rope_rot_old = (self.yaw, self.pitch);
         if !riding {
             self.previous_position = player.position;
@@ -15434,6 +15442,10 @@ impl Game<'_> {
             }
         }
         self.flush_ime(&mut hud);
+        // Whatever a mod draws over the whole GUI (LumiNyx's hand editor, the Litematica panel).
+        if !self.shows_panorama() {
+            self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
+        }
         let title = self.shows_panorama();
         let (yaw, pitch) = if title {
             // PanoramaRenderer: the title cube spins at 0.1 degrees per tick, pitched 10 degrees.
