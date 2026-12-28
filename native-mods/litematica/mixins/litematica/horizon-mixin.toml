@@ -104,3 +104,14 @@ helper = "easy.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
 ]
+
+# Lock: the click that would place a wrong block ends here (on a server).
+[[injection]]
+id = "lock"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::remote::Game<'_>::remote_use_item_on"
+helper = "lock.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]

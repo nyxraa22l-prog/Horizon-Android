@@ -61,6 +61,13 @@ struct State {
     /// Easy Place: the held slot follows the ghost.
     easy: bool,
     easy_wait: u8,
+    /// Lock: blocks that do not match the ghost cannot be placed inside it.
+    lock: bool,
+    /// Index of the schematic's blocks: x + z * width + y * width * length, u16::MAX for none.
+    grid: Vec<u16>,
+    /// A short message near the crosshair, and when it was set.
+    note: String,
+    note_at: Option<Instant>,
     cache: Cache,
     ghost: Ghost,
     /// Blocks still to place per kind, over the whole schematic (while the material list is open).
@@ -115,6 +122,7 @@ enum Act {
     Filter,
     Style,
     Easy,
+    Lock,
     Here,
     LayerDown,
     LayerUp,
@@ -240,6 +248,20 @@ fn load(game: &Game<'_>, state: &mut State) {
             state.status = format!("Loaded {}: {} blocks", name, loaded.blocks.len());
             state.materials = schem::materials(&loaded);
             state.expected = loaded.palette.iter().map(|name| expected_state(game, name)).collect();
+            let size = loaded.size;
+            let volume = (size[0] as usize).saturating_mul(size[1] as usize).saturating_mul(size[2] as usize);
+            state.grid = if volume > 0 && volume <= 80_000_000 {
+                let mut grid = vec![u16::MAX; volume];
+                for block in &loaded.blocks {
+                    let at = block.pos[0] as usize + block.pos[2] as usize * size[0] as usize + block.pos[1] as usize * size[0] as usize * size[2] as usize;
+                    if let Some(slot) = grid.get_mut(at) {
+                        *slot = block.id;
+                    }
+                }
+                grid
+            } else {
+                Vec::new()
+            };
             state.schematic = Some(loaded);
             state.turns = 0;
             state.mirror = false;
@@ -289,6 +311,7 @@ fn act(game: &Game<'_>, action: Act) {
             Act::Filter => state.filter = (state.filter + 1) % FILTERS.len() as u8,
             Act::Style => state.style = (state.style + 1) % STYLES.len() as u8,
             Act::Easy => state.easy = !state.easy,
+            Act::Lock => state.lock = !state.lock,
             Act::Rotate => state.turns = (state.turns + 1) % 4,
             Act::Here => {
                 if let Some(at) = feet(game) {
@@ -324,6 +347,69 @@ fn act(game: &Game<'_>, action: Act) {
             save_pos(state);
         }
     });
+}
+
+/// A short message near the crosshair for a few seconds.
+fn say(text: &str) {
+    STATE.with(|cell| {
+        if let Ok(mut s) = cell.try_borrow_mut() {
+            s.note = text.to_owned();
+            s.note_at = Some(Instant::now());
+        }
+    });
+}
+
+/// Where a cell of the world sits in the schematic (counted from its lowest corner), or None
+/// outside its box: the turn and the mirror undone.
+fn unplace(origin: [i32; 3], mirror: bool, turns: u8, size: [i32; 3], cell: [i32; 3]) -> Option<[i32; 3]> {
+    let out = [cell[0] - origin[0], cell[1] - origin[1], cell[2] - origin[2]];
+    let [sx, _, sz] = size;
+    let (mut x, y, z) = match turns % 4 {
+        0 => (out[0], out[1], out[2]),
+        1 => (out[2], out[1], sz - 1 - out[0]),
+        2 => (sx - 1 - out[0], out[1], sz - 1 - out[2]),
+        _ => (sx - 1 - out[2], out[1], out[0]),
+    };
+    if mirror {
+        x = sx - 1 - x;
+    }
+    (x >= 0 && x < size[0] && y >= 0 && y < size[1] && z >= 0 && z < size[2]).then_some([x, y, z])
+}
+
+/// Lock: true when the click would put a block where the ghost does not want that block. Inside
+/// the schematic's box only; outside it everything is placed as usual.
+pub(super) fn deny_place(game: &mut Game<'_>) -> bool {
+    if !game.native_on(ID) || !game.native_window() {
+        return false;
+    }
+    let Some(hit) = game.pick() else { return false };
+    let Some(held) = game.held().cloned() else { return false };
+    if !game.items().get(&held.item).is_some_and(|item| item.block.is_some()) {
+        return false;
+    }
+    let target = [0, 1, 2].map(|i| hit.pos[i] + hit.face[i]);
+    STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let s = &mut *s;
+        if !s.lock || !s.visible || s.grid.is_empty() {
+            return false;
+        }
+        let Some(schematic) = s.schematic.as_ref() else { return false };
+        let size = schematic.size;
+        let Some(local) = unplace(s.origin, s.mirror, s.turns, size, target) else { return false };
+        let index = local[0] as usize + local[2] as usize * size[0] as usize + local[1] as usize * size[0] as usize * size[2] as usize;
+        let id = s.grid.get(index).copied().unwrap_or(u16::MAX);
+        let wanted = schematic.palette.get(usize::from(id)).map(|name| item_for(schem::short_name(name)));
+        let ok = wanted.as_deref().is_some_and(|item| &*held.item == item);
+        if !ok {
+            s.note = match wanted {
+                Some(item) => format!("Lock: this spot wants {}", item.trim_start_matches("minecraft:").replace('_', " ")),
+                None => "Lock: nothing goes here".to_owned(),
+            };
+            s.note_at = Some(Instant::now());
+        }
+        !ok
+    })
 }
 
 /// The item a block is placed from (a wall torch is a torch, a wall sign a sign).
@@ -383,12 +469,18 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
     if has(&game.inventory[selected]) {
         return;
     }
-    let Some(from) = (0..36).find(|&i| i != selected && has(&game.inventory[i])) else { return };
-    // The inventory menu's own slot numbers: 9..35 the main part, 36..44 the hotbar.
-    let slot = if from < 9 { 36 + from } else { from };
+    let Some(from) = (0..36).find(|&i| i != selected && has(&game.inventory[i])) else {
+        say(&format!("Easy: no {} in your inventory", item.trim_start_matches("minecraft:").replace('_', " ")));
+        return;
+    };
+    // The game's own slot numbers of the inventory menu: 0..8 the hotbar, 9..35 the main part.
+    let slot = from;
     let screen = std::mem::replace(&mut game.screen, Screen::Inventory);
     let done = game.menu_ops(&[(Some(slot), selected as i32, horizon_client::menu::Input::Swap)]);
     game.screen = screen;
+    if !done {
+        say("Easy: the swap failed");
+    }
     STATE.with(|cell| cell.borrow_mut().easy_wait = if done { 3 } else { 20 });
 }
 
@@ -582,7 +674,7 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
 
 // ---- the panel ----
 
-const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 208.0];
+const PANEL: [f32; 4] = [4.0, 20.0, 206.0, 228.0];
 
 fn materials_rect(w: f32) -> [f32; 4] {
     [(w - 156.0).max(0.0), 20.0, 152.0, 14.0 + MATERIAL_LINES as f32 * 10.0]
@@ -593,7 +685,7 @@ const ROWS_Y: f32 = 86.0;
 
 fn items(state: &State) -> Vec<Item> {
     let mut items = Vec::new();
-    let rows: [[(Act, String, bool); 3]; 6] = [
+    let rows: [[(Act, String, bool); 3]; 7] = [
         [(Act::FilePrev, "< File".into(), false), (Act::FileNext, "File >".into(), false), (Act::Load, "Load".into(), false)],
         [(Act::Move(0, -1), "X -".into(), false), (Act::Move(0, 1), "X +".into(), false), (Act::Toggle, (if state.visible { "Hide" } else { "Show" }).into(), !state.visible)],
         [(Act::Move(1, -1), "Y -".into(), false), (Act::Move(1, 1), "Y +".into(), false), (Act::Rotate, "Rotate".into(), false)],
@@ -604,15 +696,18 @@ fn items(state: &State) -> Vec<Item> {
             (Act::Step, format!("Step x{}", STEPS[state.step % STEPS.len()]), state.step != 0),
             (Act::Filter, FILTERS[usize::from(state.filter) % FILTERS.len()].into(), state.filter != 0),
         ],
+        [
+            (Act::Style, STYLES[usize::from(state.style) % STYLES.len()].into(), state.style != 0),
+            (Act::Easy, "Easy".into(), state.easy),
+            (Act::Lock, "Lock".into(), state.lock),
+        ],
     ];
     for (row, cells) in rows.into_iter().enumerate() {
         for (col, (action, label, on)) in cells.into_iter().enumerate() {
             items.push(Item { rect: [8.0 + col as f32 * 66.0, ROWS_Y + row as f32 * 20.0, 64.0, 18.0], act: action, label, on });
         }
     }
-    items.push(Item { rect: [8.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Style, label: STYLES[usize::from(state.style) % STYLES.len()].into(), on: state.style != 0 });
-    items.push(Item { rect: [74.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Easy, label: "Easy".into(), on: state.easy });
-    items.push(Item { rect: [140.0, ROWS_Y + 120.0, 64.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
+    items.push(Item { rect: [8.0, ROWS_Y + 140.0, 196.0, 18.0], act: Act::Close, label: "Close".into(), on: false });
     items
 }
 
@@ -720,12 +815,19 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     let (w, h) = (batch.width, batch.height);
     let open = STATE.with(|cell| cell.borrow().panel);
     if !open {
-        let aim = STATE.with(|cell| cell.borrow().aim.clone());
-        if !aim.is_empty() && entry_visible(game) {
-            let width = game.native_text_width(&aim);
-            let (x, y) = ((w - width) / 2.0, h / 2.0 + 16.0);
-            game.native_fill(batch, [x - 3.0, y - 2.0, width + 6.0, 12.0], 0x80000000);
-            game.native_text(batch, &aim, [x, y], 0xFFFFFF, true);
+        let (aim, note) = STATE.with(|cell| {
+            let s = cell.borrow();
+            let fresh = s.note_at.is_some_and(|at| at.elapsed().as_millis() < 2500);
+            (s.aim.clone(), if fresh { s.note.clone() } else { String::new() })
+        });
+        if entry_visible(game) {
+            let (text, color) = if note.is_empty() { (aim, 0xFFFFFF) } else { (note, 0xFFD060) };
+            if !text.is_empty() {
+                let width = game.native_text_width(&text);
+                let (x, y) = ((w - width) / 2.0, h / 2.0 + 16.0);
+                soft(game, batch, [x - 4.0, y - 3.0, width + 8.0, 13.0], 0xA00E1218);
+                game.native_text(batch, &text, [x, y], color, true);
+            }
         }
         return;
     }
