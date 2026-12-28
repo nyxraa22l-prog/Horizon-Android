@@ -38,7 +38,7 @@ const ROWS: [(&str, &[&str]); 12] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
-    ("Theme", &["Glass", "Dark", "Neon", "TikTok", "Minimal"]),
+    ("Theme", &["Glass", "Dark", "Neon", "TikTok", "Minimal", "Light", "Ocean", "Sunset", "Candy", "Matrix", "Tooltip", "Gold"]),
     ("Size", &["Small", "Medium", "Large"]),
     ("Opacity", &["40%", "60%", "80%", "100%"]),
     ("Bubbles", &["4", "6", "8", "10", "12"]),
@@ -49,6 +49,36 @@ const ROWS: [(&str, &[&str]); 12] = [
     ("Filter", &["On", "Off"]),
 ];
 const DEFAULTS: [u8; 12] = [0, 1, 0, 0, 0, 3, 2, 1, 0, 0, 0, 0];
+/// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
+/// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
+struct Theme {
+    single: bool,
+    round: bool,
+    border: u32,
+    fill: u32,
+    name: u32,
+    text: u32,
+}
+
+const fn theme(single: bool, round: bool, border: u32, fill: u32, name: u32, text: u32) -> Theme {
+    Theme { single, round, border, fill, name, text }
+}
+
+const THEMES: [Theme; 12] = [
+    theme(false, true, 0x38FFFFFF, 0xA0101820, 0, 0xFFFFFF),
+    theme(false, false, 0xFF3A3A3A, 0xF0141414, 0, 0xE8E8E8),
+    theme(false, true, 1, 0xE0080818, 0, 0xFFFFFF),
+    theme(true, true, 0, 0x80000000, 0, 0xFFFFFF),
+    theme(true, false, 0, 0, 0, 0xFFFFFF),
+    theme(false, true, 0x40000000, 0xF0F4F4F8, 0x3A5FC8, 0x202020),
+    theme(false, true, 0xFF2A9DB8, 0xE0083048, 0x7FE8FF, 0xEAFBFF),
+    theme(false, true, 0xFFFF8A5B, 0xE03A1030, 0xFFC08A, 0xFFF0E8),
+    theme(false, true, 0xFFFF8BD0, 0xE0481838, 0xFFB6E8, 0xFFFFFF),
+    theme(false, false, 0xFF1F7A3A, 0xE0020A04, 0x39FF6A, 0x9CFFB4),
+    theme(false, false, 0xC05000FF, 0xF0100010, 0xFFFFAA, 0xFFFFFF),
+    theme(false, true, 0xFFE8B84A, 0xE0201808, 0xFFD86B, 0xFFF4D6),
+];
+
 const NOTE_SECS: [f32; 3] = [5.0, 9.0, 15.0];
 const SIZES: [f32; 3] = [1.0, 1.25, 1.5];
 const OPACITY: [f32; 4] = [0.4, 0.6, 0.8, 1.0];
@@ -81,8 +111,10 @@ struct State {
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
     panel: bool,
-    /// Where the floating stack is on the screen (eased toward where the player is).
     float_at: Option<[f32; 2]>,
+    /// The way the floating bubbles face (trailing the player's), and when it was last eased.
+    yaw_s: Option<f64>,
+    yaw_at: Option<Instant>,
 }
 
 impl Default for State {
@@ -98,6 +130,8 @@ impl Default for State {
             shown: Vec::new(),
             panel: false,
             float_at: None,
+            yaw_s: None,
+            yaw_at: None,
         }
     }
 }
@@ -393,13 +427,13 @@ fn hidden(s: &State, name: &str, text: &str) -> bool {
     text.trim_start().starts_with('!') || text.trim().chars().count() < 2 || s.blocked.iter().any(|w| lower.contains(w.as_str()) || name.to_lowercase().contains(w.as_str()))
 }
 
-/// Where the player is on the screen (above the head), when the camera sees them from outside.
-fn project(game: &Game<'_>, w: f32, h: f32) -> Option<[f32; 2]> {
-    let (cam, fov) = CAMERA.with(|c| c.get())?;
-    if game.camera_type.first_person() {
-        return None;
-    }
+/// A world point on the screen, and how far in front of the camera it is; none behind the camera.
+fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32; 2], f32)> {
     let p = game.native_player()?;
+    let (cam, fov) = match CAMERA.with(|c| c.get()) {
+        Some((cam, fov)) => (glam::DVec3::from_array(cam), fov),
+        None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0),
+    };
     let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
     if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
         yaw += 180.0;
@@ -409,7 +443,7 @@ fn project(game: &Game<'_>, w: f32, h: f32) -> Option<[f32; 2]> {
     let f = glam::DVec3::new(-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos());
     let r = f.cross(glam::DVec3::Y).normalize_or_zero();
     let u = r.cross(f);
-    let rel = glam::DVec3::new(p.x, p.y + 2.2, p.z) - glam::DVec3::from_array(cam);
+    let rel = point - cam;
     let z = rel.dot(f);
     if z < 0.3 {
         return None;
@@ -418,53 +452,75 @@ fn project(game: &Game<'_>, w: f32, h: f32) -> Option<[f32; 2]> {
     let aspect = f64::from(w / h.max(1.0));
     let nx = rel.dot(r) / (z * t * aspect);
     let ny = rel.dot(u) / (z * t);
-    Some([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32])
+    Some(([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32], z as f32))
 }
 
-/// One bubble at `(x, y)` (unscaled) in the theme; returns its height.
+/// Where the floating bubbles hang: a point next to the player (in first or third person), which
+/// trails the way they face, so a turn moves the bubbles across the view and they catch up.
+fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Option<([f32; 2], f32)> {
+    let p = game.native_player()?;
+    let now = Instant::now();
+    let dt = f64::from(s.yaw_at.map_or(0.016, |t| now.duration_since(t).as_secs_f32()).min(0.1));
+    s.yaw_at = Some(now);
+    let yaw = f64::from(game.yaw);
+    let cur = s.yaw_s.unwrap_or(yaw);
+    let mut d = (yaw - cur) % 360.0;
+    if d > 180.0 {
+        d -= 360.0;
+    } else if d < -180.0 {
+        d += 360.0;
+    }
+    let cur = cur + d * (1.0 - (-dt * 5.0).exp());
+    s.yaw_s = Some(cur);
+    let yr = cur.to_radians();
+    let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
+    let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
+    let (side, up, ahead) = match place {
+        0 => (1.4, 0.15, 2.2),
+        1 => (-1.4, 0.15, 2.2),
+        _ => (0.0, 0.8, 2.4),
+    };
+    let point = glam::DVec3::new(p.x, p.y + 1.62 + up, p.z) + fwd * ahead + right * side;
+    project(game, point, w, h)
+}
+
+/// A bubble's size in the theme (unscaled).
 fn bubble_size(game: &Game<'_>, theme: u8, name: &str, text: &str) -> (f32, f32) {
-    match theme {
-        3 | 4 => (game.native_text_width(&format!("{name}: {text}")) + 10.0, 13.0),
-        _ => (game.native_text_width(name).max(game.native_text_width(text)) + 10.0, 22.0),
+    if THEMES[usize::from(theme)].single {
+        (game.native_text_width(&format!("{name}: {text}")) + 10.0, 13.0)
+    } else {
+        (game.native_text_width(name).max(game.native_text_width(text)) + 10.0, 22.0)
     }
 }
 
 fn bubble_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, theme: u8, colors: bool, at: [f32; 2], size: [f32; 2], name: &str, text: &str) {
     let [x, y] = at;
     let [bw, bh] = size;
-    let hue = if colors { name_color(name) } else { 0x9CC8FF };
-    match theme {
-        0 => {
-            pill(game, batch, [x - 1.0, y - 1.0, bw + 2.0, bh + 2.0], 0x38FFFFFF);
-            pill(game, batch, [x, y, bw, bh], 0xA0101820);
-            game.native_text(batch, name, [x + 5.0, y + 3.0], hue, true);
-            game.native_text(batch, text, [x + 5.0, y + 12.0], 0xFFFFFF, true);
+    let t = &THEMES[usize::from(theme)];
+    let hue = if colors { name_color(name) } else if theme == 3 { 0xC8C8C8 } else { 0x9CC8FF };
+    let name_color = if t.name != 0 { t.name } else { hue };
+    let shape = |batch: &mut horizon_client::hud::HudBatch, rect: [f32; 4], color: u32| {
+        if t.round {
+            pill(game, batch, rect, color);
+        } else {
+            soft(game, batch, rect, color);
         }
-        1 => {
-            soft(game, batch, [x - 1.0, y - 1.0, bw + 2.0, bh + 2.0], 0xFF3A3A3A);
-            soft(game, batch, [x, y, bw, bh], 0xF0141414);
-            game.native_text(batch, name, [x + 5.0, y + 3.0], hue, true);
-            game.native_text(batch, text, [x + 5.0, y + 12.0], 0xE8E8E8, true);
-        }
-        2 => {
-            pill(game, batch, [x - 1.0, y - 1.0, bw + 2.0, bh + 2.0], 0xFF000000 | hue);
-            pill(game, batch, [x, y, bw, bh], 0xE0080818);
-            game.native_text(batch, name, [x + 5.0, y + 3.0], hue, true);
-            game.native_text(batch, text, [x + 5.0, y + 12.0], 0xFFFFFF, true);
-        }
-        3 => {
-            pill(game, batch, [x, y, bw, bh], 0x80000000);
-            let label = format!("{name}: ");
-            let lw = game.native_text_width(&label);
-            game.native_text(batch, &label, [x + 5.0, y + 2.5], if colors { hue } else { 0xC8C8C8 }, true);
-            game.native_text(batch, text, [x + 5.0 + lw, y + 2.5], 0xFFFFFF, true);
-        }
-        _ => {
-            let label = format!("{name}: ");
-            let lw = game.native_text_width(&label);
-            game.native_text(batch, &label, [x + 5.0, y + 2.5], hue, true);
-            game.native_text(batch, text, [x + 5.0 + lw, y + 2.5], 0xFFFFFF, true);
-        }
+    };
+    if t.border != 0 {
+        let color = if t.border == 1 { 0xFF00_0000 | hue } else { t.border };
+        shape(batch, [x - 1.0, y - 1.0, bw + 2.0, bh + 2.0], color);
+    }
+    if t.fill != 0 {
+        shape(batch, [x, y, bw, bh], t.fill);
+    }
+    if t.single {
+        let label = format!("{name}: ");
+        let lw = game.native_text_width(&label);
+        game.native_text(batch, &label, [x + 5.0, y + 2.5], name_color, true);
+        game.native_text(batch, text, [x + 5.0 + lw, y + 2.5], t.text, true);
+    } else {
+        game.native_text(batch, name, [x + 5.0, y + 3.0], name_color, true);
+        game.native_text(batch, text, [x + 5.0, y + 12.0], t.text, true);
     }
 }
 
@@ -540,7 +596,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 .iter()
                 .map(|b| {
                     let name = clip_w(game, &b.name, max * 0.6);
-                    let text = clip_w(game, &b.text, max - 10.0 - if matches!(theme, 3 | 4) { game.native_text_width(&format!("{name}: ")) } else { 0.0 });
+                    let text = clip_w(game, &b.text, max - 10.0 - if THEMES[usize::from(theme)].single { game.native_text_width(&format!("{name}: ")) } else { 0.0 });
                     let size = bubble_size(game, theme, &name, &text);
                     let age = b.at.elapsed().as_secs_f32();
                     let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
@@ -548,26 +604,24 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                     (k, [size.0, size.1], name, text, age)
                 })
                 .collect();
-            let total: f32 = items.iter().map(|i| (i.1[1] + 3.0) * scale).sum();
-            let target = if floating { project(game, w, h) } else { None };
-            let (cx, mut y) = match target {
-                Some(t) => {
-                    let eased = match s.float_at {
-                        Some(old) => [old[0] + (t[0] - old[0]) * 0.2, old[1] + (t[1] - old[1]) * 0.2],
-                        None => t,
-                    };
-                    s.float_at = Some(eased);
-                    (eased[0].clamp(w * 0.18, w * 0.82), (eased[1] - total - 6.0).clamp(4.0, (h - total - 40.0).max(4.0)))
+            let (scale, cx, mut y, centered) = if floating {
+                // Hanging in the world next to the player: nearer is bigger. Behind the camera, nothing.
+                s.float_at = None;
+                match float_point(game, s, w, h, place) {
+                    Some((pt, depth)) => {
+                        let near = (2.6 / depth).clamp(0.7, 1.4) * scale;
+                        let total: f32 = items.iter().map(|i| (i.1[1] + 3.0) * near).sum();
+                        (near, pt[0].clamp(w * 0.12, w * 0.88), (pt[1] - total / 2.0).clamp(4.0, (h - total - 40.0).max(4.0)), true)
+                    }
+                    None => return,
                 }
-                None => {
-                    s.float_at = None;
-                    (w / 2.0, 44.0)
-                }
+            } else {
+                s.yaw_s = None;
+                (scale, w / 2.0, 44.0, place == 2)
             };
-            let center = target.is_some() || place == 2;
             for (k, size, name, text, _) in &items {
                 let [bw, bh] = *size;
-                let (x, anchor) = if center {
+                let (x, anchor) = if centered {
                     (cx - bw / 2.0, cx)
                 } else if place == 1 {
                     (6.0, 6.0)
