@@ -3,15 +3,22 @@
 // joins are ignored. It uses the unofficial tiktok-live-connector, so it can break when TikTok
 // changes something.
 //
-// Once:   pkg install nodejs && cd ~/lnx/tools/liveboard && npm install tiktok-live-connector
-// Each live (before you start playing):
-//         termux-wake-lock; node ~/lnx/tools/liveboard/tiktok-chat.js your_tiktok_username
+// Once:   bash ~/lnx/tools/liveboard/setup.sh
+// Each live (before you start playing):  tt
 const http = require('http');
 const lib = require('tiktok-live-connector');
 
-const user = (process.argv[2] || '').replace(/^@/, '');
+const fs = require('fs');
+const os = require('os');
+const saved = os.homedir() + '/.liveboard-user';
+let user = (process.argv[2] || '').replace(/^@/, '');
+if (user) {
+  try { fs.writeFileSync(saved, user + '\n'); } catch (e) {}
+} else {
+  try { user = fs.readFileSync(saved, 'utf8').trim(); } catch (e) {}
+}
 if (!user) {
-  console.log('Usage: node tiktok-chat.js your_tiktok_username');
+  console.log('Usage: tt your_tiktok_username (it is remembered next time)');
   process.exit(1);
 }
 
@@ -50,6 +57,10 @@ function connect() {
   conn.on('chat', (d) => {
     const who = d.nickname || (d.user && (d.user.nickname || d.user.uniqueId)) || d.uniqueId;
     push(who, d.comment);
+  });
+  conn.on('streamEnd', () => {
+    console.log('The live ended. Bye!');
+    process.exit(0);
   });
   const again = () => setTimeout(connect, 10000);
   conn.on('disconnected', () => {

@@ -2043,7 +2043,7 @@ fn edit_perform(game: &mut Game<'_>, act: EditAct) {
 
 /// One finger on the screen. 0: not ours. 1: taken.
 pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
-    touch_at(game, id, phase, [loc[0], loc[1]])
+    touch_at(game, t.id, t.phase, [t.location.x, t.location.y])
 }
 
 /// A finger or the mouse (`loc` in physical pixels) at one point of the hand editor.

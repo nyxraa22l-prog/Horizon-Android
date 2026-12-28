@@ -853,7 +853,7 @@ fn touch_at(game: &mut Game<'_>, id: u64, phase: winit::event::TouchPhase, loc: 
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
             STATE.with(|cell| {
                 let mut s = cell.borrow_mut();
-                s.owned.retain(|id| *id != id);
+                s.owned.retain(|owned| *owned != id);
                 if s.hold.is_some_and(|hold| hold.id == id) {
                     s.hold = None;
                 }
