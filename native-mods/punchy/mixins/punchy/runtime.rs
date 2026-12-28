@@ -2043,6 +2043,11 @@ fn edit_perform(game: &mut Game<'_>, act: EditAct) {
 
 /// One finger on the screen. 0: not ours. 1: taken.
 pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
+    touch_at(game, id, phase, [loc[0], loc[1]])
+}
+
+/// A finger or the mouse (`loc` in physical pixels) at one point of the hand editor.
+fn touch_at(game: &mut Game<'_>, id: u64, phase: winit::event::TouchPhase, loc: [f64; 2]) -> u8 {
     use winit::event::TouchPhase;
     if !game.native_window() {
         return 0;
@@ -2051,11 +2056,11 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
     let Some(b) = game.gui_scale() else {
         return 0;
     };
-    let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
+    let p = [loc[0] as f32 / b.scale, loc[1] as f32 / b.scale];
     if !editing {
         return 0;
     }
-    match t.phase {
+    match phase {
         TouchPhase::Started => {
             let items = STATE.with(|cell| edit_view(game, &cell.borrow(), b.width, b.height));
             let act = items.iter().find(|item| item.act.is_some() && edit_hit(item.rect, p)).and_then(|item| item.act);
@@ -2063,13 +2068,13 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
                 edit_perform(game, act);
                 if matches!(act, EditAct::Nudge(..)) {
                     let now = std::time::Instant::now();
-                    STATE.with(|cell| cell.borrow_mut().edit_hold = Some(EditHold { id: t.id, act, since: now, last: now }));
+                    STATE.with(|cell| cell.borrow_mut().edit_hold = Some(EditHold { id: id, act, since: now, last: now }));
                 }
             }
         }
         TouchPhase::Ended | TouchPhase::Cancelled => STATE.with(|cell| {
             let mut s = cell.borrow_mut();
-            if s.edit_hold.is_some_and(|hold| hold.id == t.id) {
+            if s.edit_hold.is_some_and(|hold| hold.id == id) {
                 s.edit_hold = None;
             }
         }),
@@ -2159,4 +2164,72 @@ pub(super) fn edit_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBat
     for item in &items {
         edit_button(game, batch, item, item.act.is_some() && item.act == held);
     }
+}
+
+/// The physical mouse over a mod's panel: where it is, whether the left button is down, and
+/// whether the mouse is what the player is using (then the game lets go of the pointer while
+/// the panel is open, so the cursor shows and the view stops turning).
+#[derive(Clone, Copy, Default)]
+struct Pointer {
+    pos: [f64; 2],
+    down: bool,
+    mode: bool,
+    was_open: bool,
+}
+
+thread_local! {
+    static POINTER: std::cell::Cell<Pointer> = std::cell::Cell::new(Pointer::default());
+}
+
+const MOUSE_ID: u64 = u64::MAX - 7;
+
+/// A mouse event while the panel is open: moves and the left button act like one finger; every
+/// click is taken so the game does not attack or place behind the panel.
+pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real: bool) -> bool {
+    use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+    if !real || !game.native_on(ID) || !edit_active() {
+        return false;
+    }
+    let mut p = POINTER.with(|c| c.get());
+    p.mode = true;
+    let taken = match event {
+        WindowEvent::CursorMoved { position, .. } => {
+            p.pos = [position.x, position.y];
+            POINTER.with(|c| c.set(p));
+            if p.down {
+                touch_at(game, MOUSE_ID, TouchPhase::Moved, p.pos);
+            }
+            return false;
+        }
+        WindowEvent::MouseInput { state, button, .. } => {
+            if *button == MouseButton::Left {
+                let pressed = *state == ElementState::Pressed;
+                p.down = pressed;
+                POINTER.with(|c| c.set(p));
+                touch_at(game, MOUSE_ID, if pressed { TouchPhase::Started } else { TouchPhase::Ended }, p.pos);
+            }
+            true
+        }
+        _ => false,
+    };
+    POINTER.with(|c| c.set(p));
+    taken
+}
+
+/// Once a tick: while the panel is open and the mouse is in use, the pointer is let go; when the
+/// panel closes it is taken back.
+pub(super) fn pointer_sync(game: &mut Game<'_>) {
+    let open = edit_active();
+    let mut p = POINTER.with(|c| c.get());
+    if open && p.mode && game.captured && game.screen == Screen::Playing {
+        game.capture(false);
+    }
+    if !open && p.was_open {
+        if p.mode && game.screen == Screen::Playing {
+            game.capture(true);
+        }
+        p = Pointer::default();
+    }
+    p.was_open = open;
+    POINTER.with(|c| c.set(p));
 }

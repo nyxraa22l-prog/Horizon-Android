@@ -2040,6 +2040,14 @@ impl Game<'_> {
         let _ = touch;
         false
     }
+    /// A mouse event on the playing screen (`CursorMoved` or `MouseInput`), before the game sees
+    /// it; `real` is true for a physical mouse (not a finger turned into a click). A mod that
+    /// draws its own panel injects here (HEAD, cancellable) and breaks with `true` to take a click.
+    /// LumiNyx's own hook point.
+    pub(super) fn mods_claim_mouse(&mut self, event: &winit::event::WindowEvent, real: bool) -> bool {
+        let _ = (event, real);
+        false
+    }
     /// Once a tick, with the whole game in hand (`&mut`), while playing on this client or a
     /// server: a mod injects here (HEAD) when it has to change the player's inventory or state.
     /// LumiNyx's own hook point; Litematica's Easy Place swaps the held block here.

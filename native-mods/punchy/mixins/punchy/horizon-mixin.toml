@@ -139,3 +139,25 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
   { name = "touch", ty = "&winit::event::Touch", value = "touch" },
 ]
+
+# The mouse: the hand editor takes the clicks that land while it is open, and the pointer is let go.
+[[injection]]
+id = "mouse"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_mouse"
+helper = "mouse.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "event", ty = "&winit::event::WindowEvent", value = "event" },
+  { name = "real", ty = "bool", value = "real" },
+]
+
+[[injection]]
+id = "grab"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_tick_mut"
+helper = "grab.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]

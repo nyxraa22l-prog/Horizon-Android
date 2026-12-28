@@ -16717,6 +16717,23 @@ impl Game<'_> {
                 self.os_mouse_captured = crate::platform::capture_mouse(true);
             }
         }
+        if self.screen == Screen::Playing
+            && matches!(
+                &event,
+                WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. }
+            )
+        {
+            #[cfg(target_os = "android")]
+            let real = matches!(&event,
+                WindowEvent::CursorMoved { device_id, .. }
+                | WindowEvent::MouseInput { device_id, .. }
+                    if winit::platform::android::native_pointer_device(*device_id));
+            #[cfg(not(target_os = "android"))]
+            let real = true;
+            if self.mods_claim_mouse(&event, real) {
+                return;
+            }
+        }
         #[cfg(target_os = "android")]
         match &event {
             WindowEvent::Touch(_) => {

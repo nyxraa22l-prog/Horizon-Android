@@ -1,0 +1,67 @@
+// Live Board helper for Termux: reads the comments of a TikTok live and serves them to the game
+// on 127.0.0.1:8765 (only this phone can reach it). Only comments are kept; gifts, follows and
+// joins are ignored. It uses the unofficial tiktok-live-connector, so it can break when TikTok
+// changes something.
+//
+// Once:   pkg install nodejs && cd ~/lnx/tools/liveboard && npm install tiktok-live-connector
+// Each live (before you start playing):
+//         termux-wake-lock; node ~/lnx/tools/liveboard/tiktok-chat.js your_tiktok_username
+const http = require('http');
+const lib = require('tiktok-live-connector');
+
+const user = (process.argv[2] || '').replace(/^@/, '');
+if (!user) {
+  console.log('Usage: node tiktok-chat.js your_tiktok_username');
+  process.exit(1);
+}
+
+const KEEP = 200;
+let list = [];
+let total = 0;
+
+function clean(text) {
+  return String(text || '').replace(/[\t\r\n]+/g, ' ').trim().slice(0, 120);
+}
+
+function push(name, text) {
+  name = clean(name);
+  text = clean(text);
+  if (!text) return;
+  list.push([name || '?', text]);
+  total += 1;
+  if (list.length > KEEP) list.shift();
+  console.log(name + ': ' + text);
+}
+
+http
+  .createServer((req, res) => {
+    const m = /since=(\w+)/.exec(req.url || '');
+    const since = !m || m[1] === 'now' ? total : Number(m[1]);
+    const first = total - list.length;
+    const items = since >= total ? [] : list.slice(Math.max(0, since - first));
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('next=' + total + '\n' + items.map((i) => i.join('\t')).join('\n'));
+  })
+  .listen(8765, '127.0.0.1', () => console.log('Serving on 127.0.0.1:8765'));
+
+function connect() {
+  const Class = lib.WebcastPushConnection || lib.TikTokLiveConnection;
+  const conn = new Class(user);
+  conn.on('chat', (d) => {
+    const who = d.nickname || (d.user && (d.user.nickname || d.user.uniqueId)) || d.uniqueId;
+    push(who, d.comment);
+  });
+  const again = () => setTimeout(connect, 10000);
+  conn.on('disconnected', () => {
+    console.log('Disconnected, trying again in 10 s');
+    again();
+  });
+  conn.connect().then(
+    () => console.log('Connected to the live of @' + user),
+    (e) => {
+      console.log('Not connected (' + (e && e.message ? e.message : e) + '). Is the live on? Trying again in 10 s');
+      again();
+    }
+  );
+}
+connect();

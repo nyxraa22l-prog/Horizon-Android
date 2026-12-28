@@ -542,7 +542,7 @@ fn glass(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32, radius: f32, tint: Option<
 }
 
 /// The built-in mods that live under the Mods page's "LumiNyx Mod setting" tab (set up by Nyxraa).
-const LUMI_MODS: [&str; 8] = ["voicechat", "punchy", "armorhud", "customhud", "freelook", "liteminer", "freecam", "litematica"];
+const LUMI_MODS: [&str; 9] = ["voicechat", "punchy", "armorhud", "customhud", "freelook", "liteminer", "freecam", "litematica", "liveboard"];
 
 pub(super) fn button(
     ui: &mut Ui,
@@ -7254,7 +7254,7 @@ impl Launcher {
                         author: match id {
                             "punchy" => "Dev Punchy Man",
                             "liteminer" => "Kaf",
-                            "freecam" | "litematica" => "Nyxraa",
+                            "freecam" | "litematica" | "liveboard" => "Nyxraa",
                             "armorhud" | "customhud" | "freelook" => "Starling Extras",
                             _ => "Horizon Built-in",
                         }
@@ -7266,7 +7266,7 @@ impl Launcher {
                         license: match id {
                             "punchy" => "All rights reserved (Dev Punchy Man)",
                             "liteminer" => "MIT",
-                            "freecam" | "litematica" => "MIT",
+                            "freecam" | "litematica" | "liveboard" => "MIT",
                             "armorhud" | "customhud" | "freelook" => "See the mod's source",
                             _ => "MIT / Apache-2.0",
                         }
