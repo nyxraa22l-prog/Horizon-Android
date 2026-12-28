@@ -14,13 +14,13 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 pub(super) const ID: &str = "liveboard";
-pub(super) const DESCRIPTION: &str = "For live streams: a big note at the top of the screen (key N) and the TikTok chat as bubbles with themes, on the screen or floating above you. F9 opens the settings (needs the Termux helper for the chat).";
+pub(super) const DESCRIPTION: &str = "For live streams: a big note at the top of the screen (key N) and the TikTok chat as bubbles with themes, on the screen or floating above you. F9 opens the settings; tap a bubble to pop it (needs the Termux helper for the chat).";
 pub(super) const KEY: &str = "note";
 pub(super) const DEFAULT_KEY: &str = "key.keyboard.n";
 pub(super) const MENU_KEY: &str = "menu";
@@ -95,10 +95,21 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 static LINKED: AtomicBool = AtomicBool::new(false);
 static WANT_CHAT: AtomicBool = AtomicBool::new(false);
 
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
 struct Bubble {
+    id: u64,
     name: String,
     text: String,
     at: Instant,
+    /// Set when it was tapped: it shrinks and fades for a moment, then is gone.
+    pop: Option<Instant>,
+}
+
+impl Bubble {
+    fn new(name: String, text: String) -> Self {
+        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None }
+    }
 }
 
 struct State {
@@ -112,9 +123,17 @@ struct State {
     shown: Vec<Bubble>,
     panel: bool,
     float_at: Option<[f32; 2]>,
-    /// The way the floating bubbles face (trailing the player's), and when it was last eased.
-    yaw_s: Option<f64>,
+    /// The direction the floating bubbles hang in: it follows the way the player faces only while
+    /// the player walks, so turning on the spot does not move them. And when it was last eased.
+    ring_yaw: Option<f64>,
     yaw_at: Option<Instant>,
+    last_pos: Option<[f64; 2]>,
+    /// Where each bubble was drawn last frame (GUI units), for taps.
+    hits: Vec<(u64, [f32; 4])>,
+    /// Touches that began on a bubble, so their moves and ends are taken too.
+    owned: Vec<u64>,
+    /// The left button went down on a bubble, so its release is taken too.
+    swallow: bool,
 }
 
 impl Default for State {
@@ -130,8 +149,12 @@ impl Default for State {
             shown: Vec::new(),
             panel: false,
             float_at: None,
-            yaw_s: None,
+            ring_yaw: None,
             yaw_at: None,
+            last_pos: None,
+            hits: Vec::new(),
+            owned: Vec::new(),
+            swallow: false,
         }
     }
 }
@@ -428,12 +451,16 @@ fn hidden(s: &State, name: &str, text: &str) -> bool {
 }
 
 /// A world point on the screen, and how far in front of the camera it is; none behind the camera.
-fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32; 2], f32)> {
+fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32)> {
     let p = game.native_player()?;
-    let (cam, fov) = match CAMERA.with(|c| c.get()) {
+    Some(match CAMERA.with(|c| c.get()) {
         Some((cam, fov)) => (glam::DVec3::from_array(cam), fov),
         None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0),
-    };
+    })
+}
+
+fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32; 2], f32)> {
+    let (cam, fov) = camera_pos(game)?;
     let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
     if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
         yaw += 180.0;
@@ -455,23 +482,28 @@ fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32;
     Some(([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32], z as f32))
 }
 
-/// Where the floating bubbles hang: a point next to the player (in first or third person), which
-/// trails the way they face, so a turn moves the bubbles across the view and they catch up.
-fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Option<([f32; 2], f32)> {
+/// Where the floating bubbles hang: a point next to the player, in first or third person, and how
+/// squarely they face the camera (they face the player, so a camera at the side sees them narrower).
+/// The point moves with the player when they walk; turning to look around does not move it.
+fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Option<([f32; 2], f32, f32)> {
     let p = game.native_player()?;
     let now = Instant::now();
     let dt = f64::from(s.yaw_at.map_or(0.016, |t| now.duration_since(t).as_secs_f32()).min(0.1));
     s.yaw_at = Some(now);
     let yaw = f64::from(game.yaw);
-    let cur = s.yaw_s.unwrap_or(yaw);
-    let mut d = (yaw - cur) % 360.0;
-    if d > 180.0 {
-        d -= 360.0;
-    } else if d < -180.0 {
-        d += 360.0;
+    let moved = s.last_pos.is_some_and(|l| ((p.x - l[0]).powi(2) + (p.z - l[1]).powi(2)).sqrt() > 0.01);
+    s.last_pos = Some([p.x, p.z]);
+    let mut cur = s.ring_yaw.unwrap_or(yaw);
+    if moved {
+        let mut d = (yaw - cur) % 360.0;
+        if d > 180.0 {
+            d -= 360.0;
+        } else if d < -180.0 {
+            d += 360.0;
+        }
+        cur += d * (1.0 - (-dt * 2.5).exp());
     }
-    let cur = cur + d * (1.0 - (-dt * 5.0).exp());
-    s.yaw_s = Some(cur);
+    s.ring_yaw = Some(cur);
     let yr = cur.to_radians();
     let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
     let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
@@ -480,8 +512,13 @@ fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Opt
         1 => (-1.4, 0.15, 2.2),
         _ => (0.0, 0.8, 2.4),
     };
-    let point = glam::DVec3::new(p.x, p.y + 1.62 + up, p.z) + fwd * ahead + right * side;
-    project(game, point, w, h)
+    let eye = glam::DVec3::new(p.x, p.y + 1.62, p.z);
+    let point = eye + glam::DVec3::Y * up + fwd * ahead + right * side;
+    let (screen, depth) = project(game, point, w, h)?;
+    let (cam, _) = camera_pos(game)?;
+    let flat = |v: glam::DVec3| glam::DVec3::new(v.x, 0.0, v.z).normalize_or_zero();
+    let facing = flat(eye - point).dot(flat(cam - point)).abs().clamp(0.25, 1.0) as f32;
+    Some((screen, depth, facing))
 }
 
 /// A bubble's size in the theme (unscaled).
@@ -537,7 +574,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         if let Ok(mut inbox) = INBOX.lock() {
             for (name, text) in inbox.drain(..) {
                 if !hidden(s, &name, &text) {
-                    s.pending.push_back(Bubble { name, text, at: Instant::now() });
+                    s.pending.push_back(Bubble::new(name, text));
                 }
             }
         }
@@ -547,7 +584,8 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         // Time out the shown ones sooner while others wait; every one stays at least a moment.
         let shown_for = SHOWN[usize::from(s.settings[7])];
         let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
-        s.shown.retain(|b| b.at.elapsed().as_secs_f32() < life);
+        s.shown.retain(|b| b.at.elapsed().as_secs_f32() < life && b.pop.is_none_or(|t| t.elapsed().as_secs_f32() < 0.25));
+        s.hits.clear();
         let count = COUNTS[usize::from(s.settings[6])];
         if s.shown.len() >= count && !s.pending.is_empty() && s.shown.first().is_some_and(|b| b.at.elapsed().as_secs_f32() > MIN_SHOWN) {
             s.shown.remove(0);
@@ -591,7 +629,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
             let (place, floating, colors) = (s.settings[8], s.settings[9] == 1, s.settings[10] == 0);
             let max = 150.0f32.min(w * 0.45 / scale);
             // Sizes first: the floating stack grows upward from the player's head.
-            let items: Vec<(f32, [f32; 2], String, String, f32)> = s
+            let items: Vec<(f32, [f32; 2], String, String, u64, f32)> = s
                 .shown
                 .iter()
                 .map(|b| {
@@ -600,26 +638,28 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                     let size = bubble_size(game, theme, &name, &text);
                     let age = b.at.elapsed().as_secs_f32();
                     let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
-                    let k = ((life - age) / 1.5).min(1.0).min(age / 0.2 + 0.01) * opacity;
-                    (k, [size.0, size.1], name, text, age)
+                    let pop = b.pop.map_or(0.0, |t| (t.elapsed().as_secs_f32() / 0.25).min(1.0));
+                    let k = ((life - age) / 1.5).min(1.0).min(age / 0.2 + 0.01) * opacity * (1.0 - pop);
+                    (k, [size.0, size.1], name, text, b.id, pop)
                 })
                 .collect();
-            let (scale, cx, mut y, centered) = if floating {
+            let (scale, facing, cx, mut y, centered) = if floating {
                 // Hanging in the world next to the player: nearer is bigger. Behind the camera, nothing.
                 s.float_at = None;
                 match float_point(game, s, w, h, place) {
-                    Some((pt, depth)) => {
+                    Some((pt, depth, facing)) => {
                         let near = (2.6 / depth).clamp(0.7, 1.4) * scale;
                         let total: f32 = items.iter().map(|i| (i.1[1] + 3.0) * near).sum();
-                        (near, pt[0].clamp(w * 0.12, w * 0.88), (pt[1] - total / 2.0).clamp(4.0, (h - total - 40.0).max(4.0)), true)
+                        (near, facing, pt[0].clamp(w * 0.12, w * 0.88), (pt[1] - total / 2.0).clamp(4.0, (h - total - 40.0).max(4.0)), true)
                     }
                     None => return,
                 }
             } else {
-                s.yaw_s = None;
-                (scale, w / 2.0, 44.0, place == 2)
+                s.ring_yaw = None;
+                s.last_pos = None;
+                (scale, 1.0, w / 2.0, 44.0, place == 2)
             };
-            for (k, size, name, text, _) in &items {
+            for (k, size, name, text, id, pop) in &items {
                 let [bw, bh] = *size;
                 let (x, anchor) = if centered {
                     (cx - bw / 2.0, cx)
@@ -628,10 +668,14 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 } else {
                     (w - 6.0 - bw, w - 6.0)
                 };
+                let (sx, sy) = (scale * facing * (1.0 - 0.5 * pop), scale * (1.0 - 0.5 * pop));
                 let start = batch.vertices.len();
                 bubble_draw(game, batch, theme, colors, [x, y], [bw, bh], name, text);
-                batch.scale_since(start, anchor, y, scale, scale);
+                batch.scale_since(start, anchor, y, sx, sy);
                 fade(batch, start, *k);
+                if *pop == 0.0 {
+                    s.hits.push((*id, [anchor + (x - anchor) * sx, y, bw * sx, bh * sy]));
+                }
                 y += (bh + 3.0) * scale;
                 if y > h - 40.0 {
                     break;
@@ -691,7 +735,7 @@ fn act(game: &Game<'_>, action: Act) {
         Act::Test => STATE.with(|cell| {
             let mut s = cell.borrow_mut();
             for (name, text) in [("Nyx", "Hello from the Live Board!"), ("Viewer42", "nice build 🔥"), ("Steve", "what server is this?"), ("Alex", "first!")] {
-                s.pending.push_back(Bubble { name: name.to_owned(), text: text.to_owned(), at: Instant::now() });
+                s.pending.push_back(Bubble::new(name.to_owned(), text.to_owned()));
             }
         }),
         Act::Close => STATE.with(|cell| cell.borrow_mut().panel = false),
@@ -727,26 +771,58 @@ pub(super) fn touch(game: &mut Game<'_>, t: &winit::event::Touch) -> u8 {
     touch_at(game, t.id, t.phase, [t.location.x, t.location.y])
 }
 
-/// A finger or the mouse (`loc` in physical pixels) at one point of the panel.
-fn touch_at(game: &mut Game<'_>, _id: u64, phase: winit::event::TouchPhase, loc: [f64; 2]) -> u8 {
+/// The bubble under a point (GUI units), if any.
+fn bubble_at(p: [f32; 2]) -> Option<u64> {
+    STATE.with(|cell| cell.borrow().hits.iter().rev().find(|(_, rect)| hit(*rect, p)).map(|(id, _)| *id))
+}
+
+/// A tapped bubble pops: it shrinks and fades for a moment, then is gone.
+fn pop(id: u64) {
+    STATE.with(|cell| {
+        if let Some(b) = cell.borrow_mut().shown.iter_mut().find(|b| b.id == id) {
+            b.pop.get_or_insert_with(Instant::now);
+        }
+    });
+}
+
+/// A finger or the mouse (`loc` in physical pixels) at one point of the panel, or on a bubble.
+fn touch_at(game: &mut Game<'_>, id: u64, phase: winit::event::TouchPhase, loc: [f64; 2]) -> u8 {
     use winit::event::TouchPhase;
-    if !game.native_on(ID) || !game.native_window() || !STATE.with(|cell| cell.borrow().panel) {
+    if !game.native_on(ID) || !game.native_window() {
         return 0;
     }
     let Some(b) = game.gui_scale() else { return 0 };
     let p = [loc[0] as f32 / b.scale, loc[1] as f32 / b.scale];
+    if STATE.with(|cell| cell.borrow().panel) {
+        if phase != TouchPhase::Started {
+            // The rest of a press that began on the panel is the panel's too.
+            return u8::from(hit(PANEL, p));
+        }
+        if !hit(PANEL, p) {
+            return 0;
+        }
+        let settings = STATE.with(|cell| cell.borrow().settings);
+        if let Some(item) = items(&settings).iter().find(|item| hit(item.rect, p)) {
+            act(game, item.act);
+        }
+        return 1;
+    }
+    // No panel: a tap on a bubble pops it; the rest of that touch is taken too.
     if phase != TouchPhase::Started {
-        // The rest of a press that began on the panel is the panel's too.
-        return u8::from(hit(PANEL, p));
+        let ours = STATE.with(|cell| cell.borrow().owned.contains(&id));
+        if ours && matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            STATE.with(|cell| cell.borrow_mut().owned.retain(|o| *o != id));
+        }
+        return u8::from(ours);
     }
-    if !hit(PANEL, p) {
-        return 0;
+    match bubble_at(p) {
+        Some(bubble) => {
+            pop(bubble);
+            STATE.with(|cell| cell.borrow_mut().owned.push(id));
+            1
+        }
+        None => 0,
     }
-    let settings = STATE.with(|cell| cell.borrow().settings);
-    if let Some(item) = items(&settings).iter().find(|item| hit(item.rect, p)) {
-        act(game, item.act);
-    }
-    1
 }
 
 /// The physical mouse over the panel: where it is, whether the left button is down, and whether
@@ -767,11 +843,12 @@ const MOUSE_ID: u64 = u64::MAX - 9;
 
 pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real: bool) -> bool {
     use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
-    if !real || !game.native_on(ID) || !STATE.with(|cell| cell.borrow().panel) {
+    if !real || !game.native_on(ID) {
         return false;
     }
     let mut p = POINTER.with(|c| c.get());
     p.mode = true;
+    let panel = STATE.with(|cell| cell.borrow().panel);
     match event {
         WindowEvent::CursorMoved { position, .. } => {
             p.pos = [position.x, position.y];
@@ -780,10 +857,32 @@ pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real
         }
         WindowEvent::MouseInput { state, button, .. } => {
             POINTER.with(|c| c.set(p));
-            if *button == MouseButton::Left && *state == ElementState::Pressed {
-                touch_at(game, MOUSE_ID, TouchPhase::Started, p.pos);
+            let left = *button == MouseButton::Left;
+            let pressed = *state == ElementState::Pressed;
+            if panel {
+                if left && pressed {
+                    touch_at(game, MOUSE_ID, TouchPhase::Started, p.pos);
+                }
+                return true;
             }
-            true
+            // No panel: a click on a bubble pops it. With the mouse caught there is no cursor, so
+            // the crosshair at the middle of the screen is the pointer.
+            if left && !pressed {
+                return STATE.with(|cell| std::mem::take(&mut cell.borrow_mut().swallow));
+            }
+            if !left || !pressed {
+                return false;
+            }
+            let Some(b) = game.gui_scale() else { return false };
+            let at = if game.captured { [b.width / 2.0, b.height / 2.0] } else { [p.pos[0] as f32 / b.scale, p.pos[1] as f32 / b.scale] };
+            match bubble_at(at) {
+                Some(bubble) => {
+                    pop(bubble);
+                    STATE.with(|cell| cell.borrow_mut().swallow = true);
+                    true
+                }
+                None => false,
+            }
         }
         _ => false,
     }
