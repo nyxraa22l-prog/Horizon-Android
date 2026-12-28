@@ -77,6 +77,10 @@ struct State {
     /// Blocks still to place per kind, over the whole schematic (while the material list is open).
     remaining: HashMap<String, u32>,
     remaining_at: Option<Instant>,
+    /// The selected layer: blocks right and blocks in all, counted every second or so.
+    layer_done: u32,
+    layer_total: u32,
+    layer_at: Option<Instant>,
     /// The ghost block the crosshair is on.
     aim: String,
     status: String,
@@ -416,12 +420,14 @@ fn act(game: &Game<'_>, action: Act) {
                 }
             }
             Act::LayerDown => {
+                state.layer_at = None;
                 state.layer = match state.layer {
                     Some(0) | None => None,
                     Some(layer) => Some(layer - 1),
                 }
             }
             Act::LayerUp => {
+                state.layer_at = None;
                 let top = state.schematic.as_ref().map_or(0, |s| s.size[1] - 1).max(0);
                 state.layer = Some(state.layer.map_or(0, |layer| (layer + 1).min(top)));
             }
@@ -488,16 +494,30 @@ pub(super) fn deny_place(game: &mut Game<'_>) -> bool {
     STATE.with(|cell| {
         let mut s = cell.borrow_mut();
         let s = &mut *s;
-        if !s.lock || !s.visible || s.grid.is_empty() {
+        if (!s.lock && s.layer.is_none()) || !s.visible || s.grid.is_empty() {
             return false;
         }
         let Some(schematic) = s.schematic.as_ref() else { return false };
         let size = schematic.size;
         let Some(local) = unplace(s.origin, s.mirror, s.turns, size, target) else {
+            if !s.lock {
+                return false;
+            }
             s.note = "Lock: outside the schematic".to_owned();
             s.note_at = Some(Instant::now());
             return true;
         };
+        // One layer selected: nothing goes anywhere else in the schematic.
+        if let Some(layer) = s.layer {
+            if local[1] != layer {
+                s.note = format!("Layer {}: place blocks only here", layer + 1);
+                s.note_at = Some(Instant::now());
+                return true;
+            }
+        }
+        if !s.lock {
+            return false;
+        }
         let index = local[0] as usize + local[2] as usize * size[0] as usize + local[1] as usize * size[0] as usize * size[2] as usize;
         let id = s.grid.get(index).copied().unwrap_or(u16::MAX);
         let wanted = schematic.palette.get(usize::from(id)).map(|name| item_for(schem::short_name(name)));
@@ -765,6 +785,25 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
             state.remaining = left;
             state.remaining_at = Some(Instant::now());
         }
+        // How much of the selected layer is already right.
+        if let Some(layer) = state.layer {
+            if state.layer_at.is_none_or(|at| at.elapsed().as_millis() >= 1000) {
+                let (mut total, mut done) = (0u32, 0u32);
+                for block in &schematic.blocks {
+                    if block.pos[1] != layer {
+                        continue;
+                    }
+                    total += 1;
+                    let at = place(origin, mirror, turns, schematic.size, block.pos);
+                    if state.expected.get(usize::from(block.id)).copied().flatten() == Some(game.world.block(at[0], at[1], at[2])) {
+                        done += 1;
+                    }
+                }
+                state.layer_total = total;
+                state.layer_done = done;
+                state.layer_at = Some(Instant::now());
+            }
+        }
         // The ghost block under the crosshair.
         let forward = game.forward();
         let mut t = 0.5;
@@ -981,7 +1020,12 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         let (place_line, view_line) = match (&s.schematic, placed(&s)) {
             (Some(schematic), Some((origin, _))) => (
                 format!("{}x{}x{}  at {} {} {}", schematic.size[0], schematic.size[1], schematic.size[2], origin[0], origin[1], origin[2]),
-                format!("turn {}  layer {}{}", u32::from(s.turns) * 90, s.layer.map_or("all".to_owned(), |l| (l + 1).to_string()), if s.mirror { "  mirrored" } else { "" }),
+                format!(
+                    "turn {}  layer {}{}",
+                    u32::from(s.turns) * 90,
+                    s.layer.map_or("all".to_owned(), |l| if s.layer_total > 0 { format!("{} {}%", l + 1, s.layer_done * 100 / s.layer_total) } else { (l + 1).to_string() }),
+                    if s.mirror { "  mirrored" } else { "" }
+                ),
             ),
             _ => ("Nothing loaded".to_owned(), String::new()),
         };

@@ -54,10 +54,25 @@ http
 function connect() {
   const Class = lib.WebcastPushConnection || lib.TikTokLiveConnection;
   const conn = new Class(user);
-  conn.on('chat', (d) => {
-    const who = d.nickname || (d.user && (d.user.nickname || d.user.uniqueId)) || d.uniqueId;
-    push(who, d.comment);
-  });
+  // Shows each kind of event once, so a silent chat can be told from a silent connection.
+  const seen = new Set();
+  const emit = conn.emit.bind(conn);
+  conn.emit = (name, ...args) => {
+    if (!seen.has(String(name))) {
+      seen.add(String(name));
+      console.log('[event] ' + String(name));
+    }
+    return emit(name, ...args);
+  };
+  const onChat = (d) => {
+    const u = (d && d.user) || {};
+    const who = (d && d.nickname) || u.nickname || u.uniqueId || (d && d.uniqueId);
+    push(who, d && (d.comment || d.content || d.text));
+  };
+  conn.on('chat', onChat);
+  if (lib.WebcastEvent && lib.WebcastEvent.CHAT && lib.WebcastEvent.CHAT !== 'chat') {
+    conn.on(lib.WebcastEvent.CHAT, onChat);
+  }
   conn.on('streamEnd', () => {
     console.log('The live ended. Bye!');
     process.exit(0);
@@ -68,7 +83,7 @@ function connect() {
     again();
   });
   conn.connect().then(
-    () => console.log('Connected to the live of @' + user),
+    (state) => console.log('Connected to the live of @' + user + (state && state.roomId ? ' (room ' + state.roomId + ')' : '')),
     (e) => {
       console.log('Not connected (' + (e && e.message ? e.message : e) + '). Is the live on? Trying again in 10 s');
       again();

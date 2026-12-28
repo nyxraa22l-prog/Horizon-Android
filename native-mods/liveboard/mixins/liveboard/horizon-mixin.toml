@@ -73,3 +73,38 @@ bindings = [
   { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
   { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *batch" },
 ]
+
+# The settings panel takes the touches and clicks that land on it.
+[[injection]]
+id = "touch"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_touch"
+helper = "touch.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "touch", ty = "&winit::event::Touch", value = "touch" },
+]
+
+[[injection]]
+id = "mouse"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_mouse"
+helper = "mouse.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "event", ty = "&winit::event::WindowEvent", value = "event" },
+  { name = "real", ty = "bool", value = "real" },
+]
+
+# Where the world camera is, for the bubbles that float above the player.
+[[injection]]
+id = "fov"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::native_compute_fov"
+helper = "fov.rs"
+bindings = [
+  { name = "camera", ty = "[f64; 3]", value = "camera" },
+  { name = "degrees", ty = "&mut f32", value = "&mut *degrees" },
+]
