@@ -48,7 +48,7 @@ const ROWS: [(&str, &[&str]); 12] = [
     ("Name colours", &["On", "Off"]),
     ("Filter", &["On", "Off"]),
 ];
-const DEFAULTS: [u8; 12] = [0, 1, 0, 0, 0, 3, 2, 1, 0, 0, 0, 0];
+const DEFAULTS: [u8; 12] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0];
 /// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
 /// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
 struct Theme {
@@ -107,11 +107,14 @@ struct Bubble {
     at: Instant,
     /// Set when it was tapped: it shrinks and fades for a moment, then is gone.
     pop: Option<Instant>,
+    /// Floating mode: where it hangs in the world (its centre when it appeared) and the way it
+    /// faces (toward the player at that moment). It stays there, only drifting upward.
+    spot: Option<(glam::DVec3, glam::DVec3)>,
 }
 
 impl Bubble {
     fn new(name: String, text: String) -> Self {
-        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None }
+        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None, spot: None }
     }
 }
 
@@ -125,12 +128,6 @@ struct State {
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
     panel: bool,
-    float_at: Option<[f32; 2]>,
-    /// The direction the floating bubbles hang in: it follows the way the player faces only while
-    /// the player walks, so turning on the spot does not move them. And when it was last eased.
-    ring_yaw: Option<f64>,
-    yaw_at: Option<Instant>,
-    last_pos: Option<[f64; 2]>,
     /// Where each bubble was drawn last frame (GUI units), for taps.
     hits: Vec<(u64, [f32; 4])>,
     /// Touches that began on a bubble, so their moves and ends are taken too.
@@ -151,10 +148,6 @@ impl Default for State {
             pending: VecDeque::new(),
             shown: Vec::new(),
             panel: false,
-            float_at: None,
-            ring_yaw: None,
-            yaw_at: None,
-            last_pos: None,
             hits: Vec::new(),
             owned: Vec::new(),
             swallow: false,
@@ -485,40 +478,45 @@ fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32;
     Some(([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32], z as f32))
 }
 
-/// Where the floating bubbles hang: a point next to the player, in first or third person, and the
-/// way the panel faces (toward the player). The point moves with the player when they walk;
-/// turning to look around does not move it, so the panels stay in the world.
-fn float_anchor(game: &Game<'_>, s: &mut State, place: u8) -> Option<(glam::DVec3, glam::DVec3)> {
-    let p = game.native_player()?;
-    let now = Instant::now();
-    let dt = f64::from(s.yaw_at.map_or(0.016, |t| now.duration_since(t).as_secs_f32()).min(0.1));
-    s.yaw_at = Some(now);
-    let yaw = f64::from(game.yaw);
-    let moved = s.last_pos.is_some_and(|l| ((p.x - l[0]).powi(2) + (p.z - l[1]).powi(2)).sqrt() > 0.01);
-    s.last_pos = Some([p.x, p.z]);
-    let mut cur = s.ring_yaw.unwrap_or(yaw);
-    if moved {
-        let mut d = (yaw - cur) % 360.0;
-        if d > 180.0 {
-            d -= 360.0;
-        } else if d < -180.0 {
-            d += 360.0;
-        }
-        cur += d * (1.0 - (-dt * 2.5).exp());
-    }
-    s.ring_yaw = Some(cur);
-    let yr = cur.to_radians();
+/// A pseudo-random number in 0..1 from a bubble id and a salt (no random crate needed).
+fn rnd(id: u64, salt: u64) -> f64 {
+    let mut z = id.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(salt.wrapping_mul(0xBF58_476D_1CE4_E5B9)).wrapping_add(0x94D0_49BB_1331_11EB);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Gives each floating bubble that has none yet its own spot: on an arc around the player, to the
+/// left or right of where they look (the middle is left clear), 2.4 to 5.6 blocks away, at its own
+/// height, and not on top of another one. The panel faces the player as it was when it appeared.
+fn assign_spots(game: &Game<'_>, s: &mut State) {
+    let Some(p) = game.native_player() else { return };
+    let eye = glam::DVec3::new(p.x, p.y + 1.62, p.z);
+    let yr = f64::from(game.yaw).to_radians();
     let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
     let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
-    let (side, up, ahead) = match place {
-        0 => (1.5, 0.1, 2.4),
-        1 => (-1.5, 0.1, 2.4),
-        _ => (0.0, 0.7, 2.6),
-    };
-    let eye = glam::DVec3::new(p.x, p.y + 1.62, p.z);
-    let point = eye + glam::DVec3::Y * up + fwd * ahead + right * side;
-    let toward = glam::DVec3::new(eye.x - point.x, 0.0, eye.z - point.z).normalize_or_zero();
-    Some((point, toward))
+    let mut taken: Vec<glam::DVec3> = s.shown.iter().filter_map(|b| b.spot.map(|sp| sp.0)).collect();
+    for b in &mut s.shown {
+        if b.spot.is_some() {
+            continue;
+        }
+        let mut best = eye + fwd * 3.0;
+        for salt in 0..8u64 {
+            let side = if rnd(b.id, salt * 4 + 3) < 0.5 { -1.0 } else { 1.0 };
+            let a = side * (22.0 + rnd(b.id, salt * 4) * 55.0f64).to_radians();
+            let r = 2.4 + rnd(b.id, salt * 4 + 1) * 3.2;
+            let up = 0.2 + rnd(b.id, salt * 4 + 2) * 1.3;
+            let point = eye + (fwd * a.cos() + right * a.sin()) * r + glam::DVec3::Y * up;
+            best = point;
+            if taken.iter().all(|o| ((o.x - point.x).powi(2) + (o.z - point.z).powi(2)).sqrt() > 1.5 || (o.y - point.y).abs() > 0.75) {
+                break;
+            }
+        }
+        let toward = glam::DVec3::new(eye.x - best.x, 0.0, eye.z - best.z).normalize_or_zero();
+        taken.push(best);
+        b.spot = Some((best, toward));
+    }
 }
 
 /// Moves the vertices drawn since `start` (a bubble drawn with its corner at the origin, `size`
@@ -539,33 +537,31 @@ fn warp(batch: &mut horizon_client::hud::HudBatch, start: usize, size: [f32; 2],
     }
 }
 
-/// The floating bubbles: flat panels hanging in the world, stacked, facing the player, seen from
-/// the camera with real perspective. Panels that reach behind the camera are left out.
+/// The floating bubbles: flat panels hanging in the world, each at its own spot, fixed there (they
+/// do not turn to the camera), seen with real perspective. `spots` is each bubble's centre and the
+/// way it faces. Panels that reach behind the camera are left out. The one under the crosshair
+/// gets an outline.
 fn draw_floating(
     game: &Game<'_>,
     batch: &mut horizon_client::hud::HudBatch,
     s: &mut State,
     items: &[(f32, [f32; 2], String, String, u64, f32)],
-    look: (u8, bool, u8, f32),
+    spots: &[(glam::DVec3, glam::DVec3)],
+    look: (u8, bool, f32),
 ) {
-    let (theme, colors, place, size_scale) = look;
+    let (theme, colors, size_scale) = look;
     let (w, h) = (batch.width, batch.height);
-    let Some((point, toward)) = float_anchor(game, s, place) else { return };
-    let right = (-toward).cross(glam::DVec3::Y).normalize_or_zero();
-    // One GUI pixel is this much of the world: a 150 px bubble is about a block and a quarter.
-    let k = 0.0085 * f64::from(size_scale);
-    let total: f32 = items.iter().map(|i| i.1[1] + 3.0).sum();
-    let mut top = -total / 2.0;
-    for (alpha, size, name, text, id, pop) in items {
+    // One GUI pixel is this much of the world: a 150 px bubble is about two blocks wide.
+    let k = 0.013 * f64::from(size_scale);
+    for ((alpha, size, name, text, id, pop), (point, toward)) in items.iter().zip(spots) {
         let [bw, bh] = *size;
+        let right = (-*toward).cross(glam::DVec3::Y).normalize_or_zero();
         let shrink = 1.0 - 0.5 * *pop;
-        let (cx, cy) = (0.0f32, top + bh / 2.0);
         let corner = |dx: f32, dy: f32| {
-            let (x, y) = (f64::from(cx + dx * shrink), f64::from(cy + dy * shrink));
-            point + right * (x * k) - glam::DVec3::Y * (y * k)
+            let (x, y) = (f64::from(dx * shrink), f64::from(dy * shrink));
+            *point + right * (x * k) - glam::DVec3::Y * (y * k)
         };
         let world = [corner(-bw / 2.0, -bh / 2.0), corner(bw / 2.0, -bh / 2.0), corner(-bw / 2.0, bh / 2.0), corner(bw / 2.0, bh / 2.0)];
-        top += bh + 3.0;
         let mut screen = [[0.0f32; 2]; 4];
         let mut depth = [0.0f32; 4];
         let mut seen = true;
@@ -590,7 +586,13 @@ fn draw_floating(
             let ys = screen.map(|p| p[1]);
             let (x0, x1) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
             let (y0, y1) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
-            s.hits.push((*id, [x0, y0, x1 - x0, y1 - y0]));
+            let rect = [x0, y0, x1 - x0, y1 - y0];
+            s.hits.push((*id, rect));
+            if hit(rect, [w / 2.0, h / 2.0]) {
+                for edge in [[x0 - 2.0, y0 - 2.0, rect[2] + 4.0, 1.5], [x0 - 2.0, y1 + 0.5, rect[2] + 4.0, 1.5], [x0 - 2.0, y0 - 2.0, 1.5, rect[3] + 4.0], [x1 + 0.5, y0 - 2.0, 1.5, rect[3] + 4.0]] {
+                    game.native_fill(batch, edge, 0xFFFFFFFF);
+                }
+            }
         }
     }
 }
@@ -713,7 +715,10 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
             let (theme, scale, opacity) = (s.settings[3], SIZES[usize::from(s.settings[4])], OPACITY[usize::from(s.settings[5])]);
             let (place, floating, colors) = (s.settings[8], s.settings[9] == 1, s.settings[10] == 0);
             let max = 150.0f32.min(w * 0.45 / scale);
-            // Sizes first: the floating stack grows upward from the player's head.
+            if floating {
+                assign_spots(game, s);
+            }
+            // Sizes first.
             let items: Vec<(f32, [f32; 2], String, String, u64, f32)> = s
                 .shown
                 .iter()
@@ -729,12 +734,16 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 })
                 .collect();
             if floating {
-                s.float_at = None;
-                draw_floating(game, batch, s, &items, (theme, colors, place, scale));
+                let spots: Vec<(glam::DVec3, glam::DVec3)> = s
+                    .shown
+                    .iter()
+                    .filter_map(|b| b.spot.map(|(point, toward)| (point + glam::DVec3::Y * 0.12 * f64::from(b.at.elapsed().as_secs_f32()), toward)))
+                    .collect();
+                if spots.len() == items.len() {
+                    draw_floating(game, batch, s, &items, &spots, (theme, colors, scale));
+                }
                 return;
             }
-            s.ring_yaw = None;
-            s.last_pos = None;
             let (facing, cx, mut y, centered) = (1.0f32, w / 2.0, 44.0f32, place == 2);
             for (k, size, name, text, id, pop) in &items {
                 let [bw, bh] = *size;
@@ -920,12 +929,19 @@ const MOUSE_ID: u64 = u64::MAX - 9;
 
 pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real: bool) -> bool {
     use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
-    if !real || !game.native_on(ID) {
+    if !game.native_on(ID) {
         return false;
     }
     let mut p = POINTER.with(|c| c.get());
-    p.mode = true;
     let panel = STATE.with(|cell| cell.borrow().panel);
+    // A click that is not from a physical mouse (the on-screen Break button) counts only when the
+    // pointer is caught: then the crosshair aims it.
+    if !real && (panel || !game.captured || !matches!(event, WindowEvent::MouseInput { .. })) {
+        return false;
+    }
+    if real {
+        p.mode = true;
+    }
     match event {
         WindowEvent::CursorMoved { position, .. } => {
             p.pos = [position.x, position.y];
@@ -933,7 +949,9 @@ pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real
             false
         }
         WindowEvent::MouseInput { state, button, .. } => {
-            POINTER.with(|c| c.set(p));
+            if real {
+                POINTER.with(|c| c.set(p));
+            }
             let left = *button == MouseButton::Left;
             let pressed = *state == ElementState::Pressed;
             if panel {
