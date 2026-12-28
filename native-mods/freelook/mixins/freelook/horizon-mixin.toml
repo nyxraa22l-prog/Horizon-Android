@@ -48,10 +48,12 @@ bindings = [
 id = "mouse"
 kind = "HEAD"
 cancellable = true
-target = "horizon_client::game::Game<'_>::apply_mouse_look"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
 helper = "mouse.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+  { name = "xo", ty = "f64", value = "xo" },
+  { name = "yo", ty = "f64", value = "yo" },
 ]
 
 [[injection]]

@@ -1,20 +1,13 @@
-// While the key is held, the mouse turns the camera's yaw and pitch, not the
-// player's: the game's own mouse look runs on the camera's angles and the
-// player's are put back after it. Cancels the original; the nested call
-// below runs it unchanged (m::begin is false then).
-fn freelook_mouse(game: &mut crate::game::Game<'_>) -> std::ops::ControlFlow<()> {
+// While the key is held, every turn of the view (the mouse, a finger on the screen, a pad, the
+// arrow keys) turns the camera, not the player: `Entity.turn`'s own arithmetic (0.15 degrees a
+// unit, pitch within 90) on the camera's angles. The player's are not touched at all.
+// Cancels the original.
+fn freelook_turn(game: &mut crate::game::Game<'_>, xo: f64, yo: f64) -> std::ops::ControlFlow<()> {
     use crate::game::freelook as m;
-    if !game.native_on(m::ID) || !game.native_window() || !m::begin() {
+    if !game.native_on(m::ID) || !game.native_window() || !m::held() {
         return std::ops::ControlFlow::Continue(());
     }
-    let (yaw, pitch) = (game.yaw, game.pitch);
-    let (look_yaw, look_pitch) = m::look(yaw, pitch);
-    game.yaw = look_yaw;
-    game.pitch = look_pitch;
-    game.apply_mouse_look();
-    m::set_look(game.yaw, game.pitch);
-    game.yaw = yaw;
-    game.pitch = pitch;
-    m::end();
+    let (yaw, pitch) = m::look(game.yaw, game.pitch);
+    m::set_look(yaw + xo as f32 * 0.15, (pitch + yo as f32 * 0.15).clamp(-90.0, 90.0));
     std::ops::ControlFlow::Break(())
 }

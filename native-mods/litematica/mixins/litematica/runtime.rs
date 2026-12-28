@@ -28,6 +28,8 @@ const FILTERS: [&str; 3] = ["All", "Missing", "Wrong"];
 const WRONG: u32 = 0xFFFF3030;
 /// Missing blocks drawn with their own textures at once (the exposed ones, nearest first).
 const GHOST_MAX: usize = 1500;
+/// The hotbar slot Easy Place uses (the ninth).
+const HAND: usize = 8;
 const STYLES: [&str; 2] = ["Texture", "Lines"];
 
 thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
@@ -61,6 +63,8 @@ struct State {
     /// Easy Place: the held slot follows the ghost.
     easy: bool,
     easy_wait: u8,
+    /// The (turns, mirror) the `expected` states were made for.
+    expected_key: (u8, bool),
     /// Lock: blocks that do not match the ghost cannot be placed inside it.
     lock: bool,
     /// Index of the schematic's blocks: x + z * width + y * width * length, u16::MAX for none.
@@ -183,6 +187,98 @@ fn expected_state(game: &Game<'_>, text: &str) -> Option<horizon_world::registry
     registry.id(&state)
 }
 
+fn flip_dir(dir: &str) -> &str {
+    match dir {
+        "east" => "west",
+        "west" => "east",
+        other => other,
+    }
+}
+
+/// left <-> right in a value (`left`, `inner_right`, ...): what a mirror does to a stair's
+/// shape, a door's hinge, a chest's half.
+fn flip_side(value: &str) -> String {
+    match value {
+        "left" => "right".into(),
+        "right" => "left".into(),
+        _ => match (value.strip_suffix("_left"), value.strip_suffix("_right")) {
+            (Some(base), _) => format!("{base}_right"),
+            (_, Some(base)) => format!("{base}_left"),
+            _ => value.to_owned(),
+        },
+    }
+}
+
+/// A block state as the schematic is turned (clockwise quarter turns) and mirrored (east and west
+/// swapped, before the turn): which way it faces, a stair's shape, an axis, a sign's rotation,
+/// the sides of a fence.
+fn transform_state(text: &str, turns: u8, mirror: bool) -> String {
+    let turns = turns % 4;
+    if turns == 0 && !mirror {
+        return text.to_owned();
+    }
+    let Some((base, rest)) = text.split_once('[') else { return text.to_owned() };
+    let mut map: Vec<(String, String)> = rest.trim_end_matches(']').split(',').filter_map(|pair| pair.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+    let sides = ["north", "east", "south", "west"];
+    if mirror {
+        let east = map.iter().position(|p| p.0 == "east");
+        let west = map.iter().position(|p| p.0 == "west");
+        if let (Some(e), Some(w)) = (east, west) {
+            let value = map[e].1.clone();
+            map[e].1 = map[w].1.clone();
+            map[w].1 = value;
+        }
+        for (key, value) in &mut map {
+            match key.as_str() {
+                "facing" => *value = flip_dir(value).to_owned(),
+                "shape" | "hinge" | "type" => *value = flip_side(value),
+                "rotation" => {
+                    if let Ok(r) = value.parse::<i32>() {
+                        *value = ((16 - r) % 16).to_string();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if turns > 0 {
+        let old = map.clone();
+        for (key, value) in &mut map {
+            match key.as_str() {
+                "facing" => {
+                    if let Some(i) = sides.iter().position(|s| s == value) {
+                        *value = sides[(i + usize::from(turns)) % 4].to_owned();
+                    }
+                }
+                "axis" => {
+                    if turns % 2 == 1 {
+                        match value.as_str() {
+                            "x" => *value = "z".into(),
+                            "z" => *value = "x".into(),
+                            _ => {}
+                        }
+                    }
+                }
+                "rotation" => {
+                    if let Ok(r) = value.parse::<i32>() {
+                        *value = ((r + 4 * i32::from(turns)) % 16).to_string();
+                    }
+                }
+                other => {
+                    if let Some(i) = sides.iter().position(|s| *s == other) {
+                        let from = sides[(i + 4 - usize::from(turns)) % 4];
+                        if let Some(source) = old.iter().find(|p| p.0 == from) {
+                            *value = source.1.clone();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let list: Vec<String> = map.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    format!("{base}[{}]", list.join(","))
+}
+
 fn read_file(path: &std::path::Path) -> std::result::Result<Vec<u8>, String> {
     use std::io::Read;
     let raw = std::fs::read(path).map_err(|error| error.to_string())?;
@@ -270,6 +366,7 @@ fn load(game: &Game<'_>, state: &mut State) {
             state.remaining.clear();
             state.remaining_at = None;
             state.cache.key = None;
+            state.expected_key = (u8::MAX, false);
             if let Some((origin, turns, mirror)) = load_pos(&name) {
                 state.origin = origin;
                 state.turns = turns;
@@ -376,8 +473,8 @@ fn unplace(origin: [i32; 3], mirror: bool, turns: u8, size: [i32; 3], cell: [i32
     (x >= 0 && x < size[0] && y >= 0 && y < size[1] && z >= 0 && z < size[2]).then_some([x, y, z])
 }
 
-/// Lock: true when the click would put a block where the ghost does not want that block. Inside
-/// the schematic's box only; outside it everything is placed as usual.
+/// Lock: true when the click would put a block where the ghost does not want that block. Outside
+/// the schematic's box nothing is placed either.
 pub(super) fn deny_place(game: &mut Game<'_>) -> bool {
     if !game.native_on(ID) || !game.native_window() {
         return false;
@@ -396,7 +493,11 @@ pub(super) fn deny_place(game: &mut Game<'_>) -> bool {
         }
         let Some(schematic) = s.schematic.as_ref() else { return false };
         let size = schematic.size;
-        let Some(local) = unplace(s.origin, s.mirror, s.turns, size, target) else { return false };
+        let Some(local) = unplace(s.origin, s.mirror, s.turns, size, target) else {
+            s.note = "Lock: outside the schematic".to_owned();
+            s.note_at = Some(Instant::now());
+            return true;
+        };
         let index = local[0] as usize + local[2] as usize * size[0] as usize + local[1] as usize * size[0] as usize * size[2] as usize;
         let id = s.grid.get(index).copied().unwrap_or(u16::MAX);
         let wanted = schematic.palette.get(usize::from(id)).map(|name| item_for(schem::short_name(name)));
@@ -431,6 +532,10 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
     if !game.native_on(ID) || !game.native_window() || !game.native_playing() || game.player.is_none() {
         return;
     }
+    let easy = STATE.with(|cell| cell.borrow().easy);
+    if easy && game.selected != HAND {
+        game.selected = HAND;
+    }
     let wanted = STATE.with(|cell| {
         let mut s = cell.borrow_mut();
         if !s.easy || !s.visible || s.schematic.is_none() {
@@ -464,7 +569,11 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
         Some(item_for(schem::short_name(palette.get(usize::from(id))?)))
     });
     let Some(item) = wanted else { return };
-    let selected = game.selected;
+    // Easy Place keeps to the ninth hotbar slot: it is selected, and it is the one that changes.
+    if game.selected != HAND {
+        game.selected = HAND;
+    }
+    let selected = HAND;
     let has = |stack: &Option<_>| -> bool { stack.as_ref().is_some_and(|stack: &horizon_client::items::ItemStack| &*stack.item == item.as_str()) };
     if has(&game.inventory[selected]) {
         return;
@@ -558,6 +667,14 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
         state.aim.clear();
         if !state.visible {
             return;
+        }
+        if state.expected_key != (state.turns % 4, state.mirror) {
+            if let Some(schematic) = state.schematic.as_ref() {
+                state.expected = schematic.palette.iter().map(|name| expected_state(game, &transform_state(name, state.turns, state.mirror))).collect();
+                state.expected_key = (state.turns % 4, state.mirror);
+                state.cache.key = None;
+                state.remaining_at = None;
+            }
         }
         let Some(schematic) = state.schematic.as_ref() else { return };
         let (origin, turns, mirror, layer, filter, style) = (state.origin, state.turns, state.mirror, state.layer, state.filter, state.style);
