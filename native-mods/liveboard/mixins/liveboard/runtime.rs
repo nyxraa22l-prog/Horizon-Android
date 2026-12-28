@@ -38,7 +38,7 @@ const ROWS: [(&str, &[&str]); 12] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
-    ("Theme", &["Glass", "Dark", "Neon", "TikTok", "Minimal", "Light", "Ocean", "Sunset", "Candy", "Matrix", "Tooltip", "Gold"]),
+    ("Theme", &["Glass", "Dark", "Neon", "TikTok", "Minimal", "Light", "Ocean", "Sunset", "Candy", "Matrix", "Tooltip", "Gold", "TikTok Live"]),
     ("Size", &["Small", "Medium", "Large"]),
     ("Opacity", &["40%", "60%", "80%", "100%"]),
     ("Bubbles", &["4", "6", "8", "10", "12"]),
@@ -58,13 +58,15 @@ struct Theme {
     fill: u32,
     name: u32,
     text: u32,
+    /// A TikTok note in front and a soft glow round the border.
+    icon: bool,
 }
 
 const fn theme(single: bool, round: bool, border: u32, fill: u32, name: u32, text: u32) -> Theme {
-    Theme { single, round, border, fill, name, text }
+    Theme { single, round, border, fill, name, text, icon: false }
 }
 
-const THEMES: [Theme; 12] = [
+const THEMES: [Theme; 13] = [
     theme(false, true, 0x38FFFFFF, 0xA0101820, 0, 0xFFFFFF),
     theme(false, false, 0xFF3A3A3A, 0xF0141414, 0, 0xE8E8E8),
     theme(false, true, 1, 0xE0080818, 0, 0xFFFFFF),
@@ -77,6 +79,7 @@ const THEMES: [Theme; 12] = [
     theme(false, false, 0xFF1F7A3A, 0xE0020A04, 0x39FF6A, 0x9CFFB4),
     theme(false, false, 0xC05000FF, 0xF0100010, 0xFFFFAA, 0xFFFFFF),
     theme(false, true, 0xFFE8B84A, 0xE0201808, 0xFFD86B, 0xFFF4D6),
+    Theme { single: true, round: true, border: 0xFF2FE6D0, fill: 0xE8141418, name: 0xE6F25A, text: 0xFFFFFF, icon: true },
 ];
 
 const NOTE_SECS: [f32; 3] = [5.0, 9.0, 15.0];
@@ -482,10 +485,10 @@ fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32;
     Some(([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32], z as f32))
 }
 
-/// Where the floating bubbles hang: a point next to the player, in first or third person, and how
-/// squarely they face the camera (they face the player, so a camera at the side sees them narrower).
-/// The point moves with the player when they walk; turning to look around does not move it.
-fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Option<([f32; 2], f32, f32)> {
+/// Where the floating bubbles hang: a point next to the player, in first or third person, and the
+/// way the panel faces (toward the player). The point moves with the player when they walk;
+/// turning to look around does not move it, so the panels stay in the world.
+fn float_anchor(game: &Game<'_>, s: &mut State, place: u8) -> Option<(glam::DVec3, glam::DVec3)> {
     let p = game.native_player()?;
     let now = Instant::now();
     let dt = f64::from(s.yaw_at.map_or(0.016, |t| now.duration_since(t).as_secs_f32()).min(0.1));
@@ -508,23 +511,94 @@ fn float_point(game: &Game<'_>, s: &mut State, w: f32, h: f32, place: u8) -> Opt
     let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
     let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
     let (side, up, ahead) = match place {
-        0 => (1.4, 0.15, 2.2),
-        1 => (-1.4, 0.15, 2.2),
-        _ => (0.0, 0.8, 2.4),
+        0 => (1.5, 0.1, 2.4),
+        1 => (-1.5, 0.1, 2.4),
+        _ => (0.0, 0.7, 2.6),
     };
     let eye = glam::DVec3::new(p.x, p.y + 1.62, p.z);
     let point = eye + glam::DVec3::Y * up + fwd * ahead + right * side;
-    let (screen, depth) = project(game, point, w, h)?;
-    let (cam, _) = camera_pos(game)?;
-    let flat = |v: glam::DVec3| glam::DVec3::new(v.x, 0.0, v.z).normalize_or_zero();
-    let facing = flat(eye - point).dot(flat(cam - point)).abs().clamp(0.25, 1.0) as f32;
-    Some((screen, depth, facing))
+    let toward = glam::DVec3::new(eye.x - point.x, 0.0, eye.z - point.z).normalize_or_zero();
+    Some((point, toward))
+}
+
+/// Moves the vertices drawn since `start` (a bubble drawn with its corner at the origin, `size`
+/// wide and high) onto a quad on the screen, with the perspective of a flat panel: `corners` are
+/// its top-left, top-right, bottom-left and bottom-right on the screen, `depth` how far each is.
+fn warp(batch: &mut horizon_client::hud::HudBatch, start: usize, size: [f32; 2], corners: [[f32; 2]; 4], depth: [f32; 4]) {
+    let inv = depth.map(|z| 1.0 / z.max(0.01));
+    for v in &mut batch.vertices[start..] {
+        let (u, t) = (v.pos[0] / size[0], v.pos[1] / size[1]);
+        let b = [(1.0 - u) * (1.0 - t), u * (1.0 - t), (1.0 - u) * t, u * t];
+        let denom: f32 = (0..4).map(|i| b[i] * inv[i]).sum();
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        for axis in 0..2 {
+            v.pos[axis] = (0..4).map(|i| b[i] * inv[i] * corners[i][axis]).sum::<f32>() / denom;
+        }
+    }
+}
+
+/// The floating bubbles: flat panels hanging in the world, stacked, facing the player, seen from
+/// the camera with real perspective. Panels that reach behind the camera are left out.
+fn draw_floating(
+    game: &Game<'_>,
+    batch: &mut horizon_client::hud::HudBatch,
+    s: &mut State,
+    items: &[(f32, [f32; 2], String, String, u64, f32)],
+    look: (u8, bool, u8, f32),
+) {
+    let (theme, colors, place, size_scale) = look;
+    let (w, h) = (batch.width, batch.height);
+    let Some((point, toward)) = float_anchor(game, s, place) else { return };
+    let right = (-toward).cross(glam::DVec3::Y).normalize_or_zero();
+    // One GUI pixel is this much of the world: a 150 px bubble is about a block and a quarter.
+    let k = 0.0085 * f64::from(size_scale);
+    let total: f32 = items.iter().map(|i| i.1[1] + 3.0).sum();
+    let mut top = -total / 2.0;
+    for (alpha, size, name, text, id, pop) in items {
+        let [bw, bh] = *size;
+        let shrink = 1.0 - 0.5 * *pop;
+        let (cx, cy) = (0.0f32, top + bh / 2.0);
+        let corner = |dx: f32, dy: f32| {
+            let (x, y) = (f64::from(cx + dx * shrink), f64::from(cy + dy * shrink));
+            point + right * (x * k) - glam::DVec3::Y * (y * k)
+        };
+        let world = [corner(-bw / 2.0, -bh / 2.0), corner(bw / 2.0, -bh / 2.0), corner(-bw / 2.0, bh / 2.0), corner(bw / 2.0, bh / 2.0)];
+        top += bh + 3.0;
+        let mut screen = [[0.0f32; 2]; 4];
+        let mut depth = [0.0f32; 4];
+        let mut seen = true;
+        for (i, c) in world.iter().enumerate() {
+            match project(game, *c, w, h) {
+                Some((pt, z)) => {
+                    screen[i] = pt;
+                    depth[i] = z;
+                }
+                None => seen = false,
+            }
+        }
+        if !seen {
+            continue;
+        }
+        let start = batch.vertices.len();
+        bubble_draw(game, batch, theme, colors, [0.0, 0.0], [bw, bh], name, text);
+        warp(batch, start, [bw, bh], screen, depth);
+        fade(batch, start, *alpha);
+        if *pop == 0.0 {
+            let xs = screen.map(|p| p[0]);
+            let ys = screen.map(|p| p[1]);
+            let (x0, x1) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
+            let (y0, y1) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
+            s.hits.push((*id, [x0, y0, x1 - x0, y1 - y0]));
+        }
+    }
 }
 
 /// A bubble's size in the theme (unscaled).
 fn bubble_size(game: &Game<'_>, theme: u8, name: &str, text: &str) -> (f32, f32) {
     if THEMES[usize::from(theme)].single {
-        (game.native_text_width(&format!("{name}: {text}")) + 10.0, 13.0)
+        (game.native_text_width(&format!("{name}: {text}")) + 10.0 + if THEMES[usize::from(theme)].icon { 10.0 } else { 0.0 }, 13.0)
     } else {
         (game.native_text_width(name).max(game.native_text_width(text)) + 10.0, 22.0)
     }
@@ -543,6 +617,9 @@ fn bubble_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, theme
             soft(game, batch, rect, color);
         }
     };
+    if t.icon {
+        shape(batch, [x - 3.0, y - 3.0, bw + 6.0, bh + 6.0], 0x402FE6D0);
+    }
     if t.border != 0 {
         let color = if t.border == 1 { 0xFF00_0000 | hue } else { t.border };
         shape(batch, [x - 1.0, y - 1.0, bw + 2.0, bh + 2.0], color);
@@ -553,8 +630,16 @@ fn bubble_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, theme
     if t.single {
         let label = format!("{name}: ");
         let lw = game.native_text_width(&label);
-        game.native_text(batch, &label, [x + 5.0, y + 2.5], name_color, true);
-        game.native_text(batch, text, [x + 5.0 + lw, y + 2.5], t.text, true);
+        let icon = if t.icon { 10.0 } else { 0.0 };
+        if t.icon {
+            // A small music note, drawn from rectangles (the font may not have one).
+            game.native_fill(batch, [x + 5.0, y + 7.0, 4.0, 3.0], 0xFFFFFFFF);
+            game.native_fill(batch, [x + 8.0, y + 2.0, 1.0, 6.0], 0xFFFFFFFF);
+            game.native_fill(batch, [x + 9.0, y + 2.0, 2.0, 1.0], 0xFFFFFFFF);
+            game.native_fill(batch, [x + 5.0, y + 7.0, 1.0, 3.0], 0xFF2FE6D0);
+        }
+        game.native_text(batch, &label, [x + 5.0 + icon, y + 2.5], name_color, true);
+        game.native_text(batch, text, [x + 5.0 + icon + lw, y + 2.5], t.text, true);
     } else {
         game.native_text(batch, name, [x + 5.0, y + 3.0], name_color, true);
         game.native_text(batch, text, [x + 5.0, y + 12.0], t.text, true);
@@ -634,7 +719,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 .iter()
                 .map(|b| {
                     let name = clip_w(game, &b.name, max * 0.6);
-                    let text = clip_w(game, &b.text, max - 10.0 - if THEMES[usize::from(theme)].single { game.native_text_width(&format!("{name}: ")) } else { 0.0 });
+                    let text = clip_w(game, &b.text, max - 10.0 - if THEMES[usize::from(theme)].single { game.native_text_width(&format!("{name}: ")) + if THEMES[usize::from(theme)].icon { 10.0 } else { 0.0 } } else { 0.0 });
                     let size = bubble_size(game, theme, &name, &text);
                     let age = b.at.elapsed().as_secs_f32();
                     let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
@@ -643,22 +728,14 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                     (k, [size.0, size.1], name, text, b.id, pop)
                 })
                 .collect();
-            let (scale, facing, cx, mut y, centered) = if floating {
-                // Hanging in the world next to the player: nearer is bigger. Behind the camera, nothing.
+            if floating {
                 s.float_at = None;
-                match float_point(game, s, w, h, place) {
-                    Some((pt, depth, facing)) => {
-                        let near = (2.6 / depth).clamp(0.7, 1.4) * scale;
-                        let total: f32 = items.iter().map(|i| (i.1[1] + 3.0) * near).sum();
-                        (near, facing, pt[0].clamp(w * 0.12, w * 0.88), (pt[1] - total / 2.0).clamp(4.0, (h - total - 40.0).max(4.0)), true)
-                    }
-                    None => return,
-                }
-            } else {
-                s.ring_yaw = None;
-                s.last_pos = None;
-                (scale, 1.0, w / 2.0, 44.0, place == 2)
-            };
+                draw_floating(game, batch, s, &items, (theme, colors, place, scale));
+                return;
+            }
+            s.ring_yaw = None;
+            s.last_pos = None;
+            let (facing, cx, mut y, centered) = (1.0f32, w / 2.0, 44.0f32, place == 2);
             for (k, size, name, text, id, pop) in &items {
                 let [bw, bh] = *size;
                 let (x, anchor) = if centered {
