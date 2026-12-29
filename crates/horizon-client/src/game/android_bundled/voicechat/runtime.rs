@@ -432,5 +432,6 @@ pub(super) fn sync_menu(game: &mut crate::game::Game<'_>) {
         groups_enabled: st.groups_enabled,
         group_problem: st.group_problem,
         prefs: s.look.clone(),
+        live: Vec::new(),
     });
 }
