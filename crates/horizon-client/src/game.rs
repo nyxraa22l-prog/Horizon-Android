@@ -16114,6 +16114,13 @@ impl Game<'_> {
         if !pressed && self.android_custom_mouse_held(button) {
             return Ok(());
         }
+        // A mod that draws things to aim at takes the press that breaks them.
+        if button == MouseButton::Left && pressed && self.screen == Screen::Playing && self.mods_claim_attack() {
+            return Ok(());
+        }
+        if button == MouseButton::Right && pressed && self.screen == Screen::Playing {
+            self.mods_before_use();
+        }
         // A mod's claimed item takes the use button (capability `input`).
         if self.sandbox_mod_use(button, pressed) {
             return Ok(());

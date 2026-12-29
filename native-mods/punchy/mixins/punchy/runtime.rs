@@ -1959,6 +1959,13 @@ fn edit_view(game: &Game<'_>, state: &State, w: f32, h: f32) -> Vec<EditItem> {
     edit_items(w, h, tab, hand, part, NUDGE_STEPS[usize::from(state.editor_step.min(2))], &fields)
 }
 
+/// Closes the hand editor when it is open (another mod's panel took the screen).
+pub(super) fn close_edit(game: &mut Game<'_>) {
+    if edit_active() {
+        edit_exit(game);
+    }
+}
+
 pub(super) fn edit_active() -> bool {
     STATE.with(|cell| cell.try_borrow().map_or(false, |s| s.edit_mode))
 }
@@ -2221,6 +2228,10 @@ pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real
 pub(super) fn pointer_sync(game: &mut Game<'_>) {
     let open = edit_active();
     let mut p = POINTER.with(|c| c.get());
+    // One panel at a time: the hand editor opening closes Litematica's panel.
+    if open && !p.was_open {
+        crate::game::litematica::close_panel(game);
+    }
     if open && p.mode && game.captured && game.screen == Screen::Playing {
         game.capture(false);
     }

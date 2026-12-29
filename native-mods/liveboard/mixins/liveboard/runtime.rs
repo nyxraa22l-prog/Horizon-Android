@@ -34,7 +34,7 @@ const MIN_SHOWN: f32 = 1.2;
 const NAME_COLORS: [u32; 8] = [0xFF6B6B, 0xFFB36B, 0xFFE36B, 0x8BEA7A, 0x6BE3D6, 0x6BA8FF, 0xB28BFF, 0xFF8BD0];
 
 /// The settings: a row each, its label and the values it cycles through.
-const ROWS: [(&str, &[&str]); 12] = [
+const ROWS: [(&str, &[&str]); 15] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
@@ -47,8 +47,11 @@ const ROWS: [(&str, &[&str]); 12] = [
     ("Mode", &["Screen", "Floating"]),
     ("Name colours", &["On", "Off"]),
     ("Filter", &["On", "Off"]),
+    ("Distance", &["Near", "Normal", "Far"]),
+    ("Rise", &["Off", "Slow", "Normal", "Fast"]),
+    ("Sound", &["On", "Off"]),
 ];
-const DEFAULTS: [u8; 12] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0];
+const DEFAULTS: [u8; 15] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0];
 /// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
 /// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
 struct Theme {
@@ -97,6 +100,12 @@ static INBOX: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static STARTED: AtomicBool = AtomicBool::new(false);
 static LINKED: AtomicBool = AtomicBool::new(false);
 static WANT_CHAT: AtomicBool = AtomicBool::new(false);
+/// A new comment came on the screen: the tick plays its sound. And the settings hint was asked for.
+static SOUND: AtomicBool = AtomicBool::new(false);
+static HINT: AtomicBool = AtomicBool::new(false);
+const HINT_TEXT: &str = "[Live Board] The settings are in Options > Mods > Live Board.";
+const DISTANCE: [f64; 3] = [0.7, 1.0, 1.4];
+const RISE: [f64; 4] = [0.0, 0.06, 0.12, 0.2];
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -123,7 +132,7 @@ struct State {
     note_at: Option<Instant>,
     history: Vec<String>,
     loaded: bool,
-    settings: [u8; 12],
+    settings: [u8; 15],
     blocked: Vec<String>,
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
@@ -134,6 +143,8 @@ struct State {
     owned: Vec<u64>,
     /// The left button went down on a bubble, so its release is taken too.
     swallow: bool,
+    /// The bubble the crosshair was on last frame; it grows a little.
+    aim: u64,
 }
 
 impl Default for State {
@@ -151,6 +162,7 @@ impl Default for State {
             hits: Vec::new(),
             owned: Vec::new(),
             swallow: false,
+            aim: 0,
         }
     }
 }
@@ -158,7 +170,7 @@ impl Default for State {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     /// The world camera and field of view of the last frame, from the FOV hook.
-    static CAMERA: Cell<Option<([f64; 3], f32)>> = Cell::new(None);
+    static CAMERA: Cell<Option<([f64; 3], f32, f32)>> = Cell::new(None);
 }
 
 fn data_file(game: &Game<'_>, name: &str) -> PathBuf {
@@ -197,7 +209,7 @@ fn load(game: &Game<'_>) {
     });
 }
 
-fn save_settings(game: &Game<'_>, settings: &[u8; 12]) {
+fn save_settings(game: &Game<'_>, settings: &[u8; 15]) {
     let text: Vec<String> = settings.iter().map(|n| n.to_string()).collect();
     write_file(data_file(game, "settings.txt"), &text.join(","));
 }
@@ -209,11 +221,7 @@ pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
     if key == game.native_mod_key(ID, KEY, DEFAULT_KEY) {
         WANT_CHAT.store(true, Ordering::Relaxed);
     } else if key == game.native_mod_key(ID, MENU_KEY, DEFAULT_MENU_KEY) {
-        load(game);
-        STATE.with(|cell| {
-            let mut s = cell.borrow_mut();
-            s.panel = !s.panel;
-        });
+        HINT.store(true, Ordering::Relaxed);
     }
 }
 
@@ -229,9 +237,52 @@ pub(super) fn tick(game: &mut Game<'_>) {
         STATE.with(|cell| cell.borrow_mut().panel = false);
     }
     pointer_sync(game);
+    if SOUND.swap(false, Ordering::Relaxed) && game.native_playing() {
+        game.audio.play("minecraft:block.note_block.chime", None, 0.3, 1.3);
+    }
+    if HINT.swap(false, Ordering::Relaxed) && game.native_playing() {
+        game.native_chat(HINT_TEXT);
+    }
     if WANT_CHAT.swap(false, Ordering::Relaxed) && game.native_playing() {
         load(game);
         game.open_chat("/note ");
+    }
+}
+
+/// The attack button went down (a click, or the touch Break button): when the crosshair is on a
+/// bubble, the bubble pops and the press is taken, so it does not hit the block behind.
+pub(super) fn attack(game: &mut Game<'_>) -> bool {
+    if !game.native_on(ID) || !game.native_playing() || STATE.with(|cell| cell.borrow().panel) {
+        return false;
+    }
+    let aimed = game.gui_scale().and_then(|b| bubble_at([b.width / 2.0, b.height / 2.0]));
+    match aimed {
+        Some(id) => {
+            pop(id);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The buttons of the settings page (Options > Mods > Live Board): each setting with its value,
+/// then Test chat. A click cycles the value.
+pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
+    load(game);
+    STATE.with(|cell| {
+        let s = cell.borrow();
+        for (i, (label, values)) in ROWS.iter().enumerate() {
+            buttons.push(format!("{label}: {}", values[usize::from(s.settings[i])]));
+        }
+    });
+    buttons.push("Test chat".into());
+}
+
+pub(super) fn click(game: &Game<'_>, button: usize) {
+    if button < ROWS.len() {
+        act(game, Act::Cycle(button));
+    } else if button == ROWS.len() {
+        act(game, Act::Test);
     }
 }
 
@@ -296,7 +347,7 @@ pub(super) fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
                     let list = STATE.with(|cell| cell.borrow().blocked.join(", "));
                     game.native_chat(&format!("[Live Board] Hidden words: {}", if list.is_empty() { "none" } else { &list }));
                 }
-                _ => STATE.with(|cell| cell.borrow_mut().panel = true),
+                _ => game.native_chat(HINT_TEXT),
             }
         }
         "note" => {
@@ -391,8 +442,8 @@ fn poll(since: Option<u64>) -> Option<(u64, Vec<(String, String)>)> {
 }
 
 /// Called from the FOV hook once a frame: where the world camera is, for the floating bubbles.
-pub(super) fn camera(camera: [f64; 3], degrees: f32) {
-    CAMERA.with(|c| c.set(Some((camera, degrees))));
+pub(super) fn camera(partial: f32, camera: [f64; 3], degrees: f32) {
+    CAMERA.with(|c| c.set(Some((camera, degrees, partial))));
 }
 
 // ---------------------------------------------------------------------------------- drawing
@@ -447,16 +498,16 @@ fn hidden(s: &State, name: &str, text: &str) -> bool {
 }
 
 /// A world point on the screen, and how far in front of the camera it is; none behind the camera.
-fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32)> {
+fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32)> {
     let p = game.native_player()?;
     Some(match CAMERA.with(|c| c.get()) {
-        Some((cam, fov)) => (glam::DVec3::from_array(cam), fov),
-        None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0),
+        Some((cam, fov, partial)) => (glam::DVec3::from_array(cam), fov, partial),
+        None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0, 1.0),
     })
 }
 
 fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32; 2], f32)> {
-    let (cam, fov) = camera_pos(game)?;
+    let (cam, fov, partial) = camera_pos(game)?;
     let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
     if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
         yaw += 180.0;
@@ -467,14 +518,18 @@ fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32;
     let r = f.cross(glam::DVec3::Y).normalize_or_zero();
     let u = r.cross(f);
     let rel = point - cam;
-    let z = rel.dot(f);
+    // The point in the camera's own space (x right, y up, the view down -z), then through the
+    // game's view and hurt bobbing, so a panel in the world does not shake when the player walks.
+    let view = glam::Vec3::new(rel.dot(r) as f32, rel.dot(u) as f32, -rel.dot(f) as f32);
+    let view = game.bob_matrix(partial).transform_point3(view);
+    let z = f64::from(-view.z);
     if z < 0.3 {
         return None;
     }
     let t = (f64::from(fov).to_radians() / 2.0).tan().max(0.05);
     let aspect = f64::from(w / h.max(1.0));
-    let nx = rel.dot(r) / (z * t * aspect);
-    let ny = rel.dot(u) / (z * t);
+    let nx = f64::from(view.x) / (z * t * aspect);
+    let ny = f64::from(view.y) / (z * t);
     Some(([(f64::from(w) * 0.5 * (1.0 + nx)) as f32, (f64::from(h) * 0.5 * (1.0 - ny)) as f32], z as f32))
 }
 
@@ -496,6 +551,7 @@ fn assign_spots(game: &Game<'_>, s: &mut State) {
     let yr = f64::from(game.yaw).to_radians();
     let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
     let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
+    let distance = DISTANCE[usize::from(s.settings[12])];
     let mut taken: Vec<glam::DVec3> = s.shown.iter().filter_map(|b| b.spot.map(|sp| sp.0)).collect();
     for b in &mut s.shown {
         if b.spot.is_some() {
@@ -505,7 +561,7 @@ fn assign_spots(game: &Game<'_>, s: &mut State) {
         for salt in 0..8u64 {
             let side = if rnd(b.id, salt * 4 + 3) < 0.5 { -1.0 } else { 1.0 };
             let a = side * (22.0 + rnd(b.id, salt * 4) * 55.0f64).to_radians();
-            let r = 2.4 + rnd(b.id, salt * 4 + 1) * 3.2;
+            let r = (2.4 + rnd(b.id, salt * 4 + 1) * 3.2) * distance;
             let up = 0.2 + rnd(b.id, salt * 4 + 2) * 1.3;
             let point = eye + (fwd * a.cos() + right * a.sin()) * r + glam::DVec3::Y * up;
             best = point;
@@ -553,10 +609,12 @@ fn draw_floating(
     let (w, h) = (batch.width, batch.height);
     // One GUI pixel is this much of the world: a 150 px bubble is about two blocks wide.
     let k = 0.013 * f64::from(size_scale);
+    let mut aimed = 0u64;
     for ((alpha, size, name, text, id, pop), (point, toward)) in items.iter().zip(spots) {
         let [bw, bh] = *size;
         let right = (-*toward).cross(glam::DVec3::Y).normalize_or_zero();
-        let shrink = 1.0 - 0.5 * *pop;
+        let grow = if s.aim == *id { 1.12 } else { 1.0 };
+        let shrink = (1.0 - 0.5 * *pop) * grow;
         let corner = |dx: f32, dy: f32| {
             let (x, y) = (f64::from(dx * shrink), f64::from(dy * shrink));
             *point + right * (x * k) - glam::DVec3::Y * (y * k)
@@ -589,12 +647,14 @@ fn draw_floating(
             let rect = [x0, y0, x1 - x0, y1 - y0];
             s.hits.push((*id, rect));
             if hit(rect, [w / 2.0, h / 2.0]) {
+                aimed = *id;
                 for edge in [[x0 - 2.0, y0 - 2.0, rect[2] + 4.0, 1.5], [x0 - 2.0, y1 + 0.5, rect[2] + 4.0, 1.5], [x0 - 2.0, y0 - 2.0, 1.5, rect[3] + 4.0], [x1 + 0.5, y0 - 2.0, 1.5, rect[3] + 4.0]] {
                     game.native_fill(batch, edge, 0xFFFFFFFF);
                 }
             }
         }
     }
+    s.aim = aimed;
 }
 
 /// A bubble's size in the theme (unscaled).
@@ -682,6 +742,9 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 Some(mut b) => {
                     b.at = Instant::now();
                     s.shown.push(b);
+                    if s.settings[14] == 0 {
+                        SOUND.store(true, Ordering::Relaxed);
+                    }
                 }
                 None => break,
             }
@@ -711,7 +774,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         }
 
         // The comments.
-        if s.settings[2] == 0 && !s.shown.is_empty() {
+        if s.settings[2] == 0 && !s.shown.is_empty() && matches!(game.screen, Screen::Playing | Screen::Chat) {
             let (theme, scale, opacity) = (s.settings[3], SIZES[usize::from(s.settings[4])], OPACITY[usize::from(s.settings[5])]);
             let (place, floating, colors) = (s.settings[8], s.settings[9] == 1, s.settings[10] == 0);
             let max = 150.0f32.min(w * 0.45 / scale);
@@ -734,10 +797,11 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 })
                 .collect();
             if floating {
+                let rise = RISE[usize::from(s.settings[13])];
                 let spots: Vec<(glam::DVec3, glam::DVec3)> = s
                     .shown
                     .iter()
-                    .filter_map(|b| b.spot.map(|(point, toward)| (point + glam::DVec3::Y * 0.12 * f64::from(b.at.elapsed().as_secs_f32()), toward)))
+                    .filter_map(|b| b.spot.map(|(point, toward)| (point + glam::DVec3::Y * rise * f64::from(b.at.elapsed().as_secs_f32()), toward)))
                     .collect();
                 if spots.len() == items.len() {
                     draw_floating(game, batch, s, &items, &spots, (theme, colors, scale));
@@ -793,7 +857,7 @@ fn hit(rect: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= rect[0] && p[0] < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3]
 }
 
-fn items(settings: &[u8; 12]) -> Vec<Item> {
+fn items(settings: &[u8; 15]) -> Vec<Item> {
     let mut out = Vec::new();
     for (i, (_, values)) in ROWS.iter().enumerate() {
         out.push(Item {

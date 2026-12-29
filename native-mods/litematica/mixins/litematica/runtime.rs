@@ -62,7 +62,11 @@ struct State {
     style: u8,
     /// Easy Place: the held slot follows the ghost.
     easy: bool,
-    easy_wait: u8,
+    /// The slot that was held before Easy Place selected the ninth, and ticks since the use ended.
+    easy_prev: Option<usize>,
+    /// The panel was open at the last tick (so a new opening shuts the hand editor).
+    panel_seen: bool,
+    easy_ticks: u8,
     /// The (turns, mirror) the `expected` states were made for.
     expected_key: (u8, bool),
     /// Lock: blocks that do not match the ghost cannot be placed inside it.
@@ -544,43 +548,25 @@ fn item_for(block: &str) -> String {
     format!("minecraft:{name}")
 }
 
-/// Easy Place, once a tick: where the crosshair would put a block (the last open cell before a
-/// solid one) and the ghost wants one, the held slot is swapped for that block from the
-/// inventory, as a swap click with the hotbar does it (sent on a server). Only the held slot
-/// changes.
-pub(super) fn tick_mut(game: &mut Game<'_>) {
+/// Easy Place, when the use button goes down: where the crosshair would put a block and the ghost
+/// wants one, the needed block is brought to the ninth hotbar slot (a swap click with the
+/// inventory, as the game does it) and that slot is selected, so the block goes from there. The
+/// slot held before is remembered and comes back a moment later (`tick_mut`). Everything else
+/// can be held freely: nothing changes until a block is about to be placed.
+pub(super) fn before_use(game: &mut Game<'_>) {
     if !game.native_on(ID) || !game.native_window() || !game.native_playing() || game.player.is_none() {
         return;
     }
-    let easy = STATE.with(|cell| cell.borrow().easy);
-    if easy && game.selected != HAND {
-        game.selected = HAND;
+    if !STATE.with(|cell| {
+        let s = cell.borrow();
+        s.easy && s.visible && s.schematic.is_some()
+    }) {
+        return;
     }
+    let Some(hit) = game.pick() else { return };
+    let target = [0, 1, 2].map(|i| hit.pos[i] + hit.face[i]);
     let wanted = STATE.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if !s.easy || !s.visible || s.schematic.is_none() {
-            return None;
-        }
-        if s.easy_wait > 0 {
-            s.easy_wait -= 1;
-            return None;
-        }
-        let eye = game.eye_position()?;
-        let forward = game.forward();
-        let mut open = None;
-        let mut blocked = false;
-        let mut t = 0.3;
-        while t <= 6.0 {
-            let at = [0, 1, 2].map(|i| (eye[i] + forward[i] * t).floor() as i32);
-            if game.world.block(at[0], at[1], at[2]) == game.world.air {
-                open = Some(at);
-            } else {
-                blocked = true;
-                break;
-            }
-            t += 0.1;
-        }
-        let target = open.filter(|_| blocked)?;
+        let s = cell.borrow();
         let (color, id) = *s.cache.cells.get(&target)?;
         if color == WRONG {
             return None;
@@ -589,28 +575,71 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
         Some(item_for(schem::short_name(palette.get(usize::from(id))?)))
     });
     let Some(item) = wanted else { return };
-    // Easy Place keeps to the ninth hotbar slot: it is selected, and it is the one that changes.
+    let has = |stack: &Option<_>| -> bool { stack.as_ref().is_some_and(|stack: &horizon_client::items::ItemStack| &*stack.item == item.as_str()) };
+    if !has(&game.inventory[HAND]) {
+        let Some(from) = (0..36).find(|&i| i != HAND && has(&game.inventory[i])) else {
+            say(&format!("Easy: no {} in your inventory", item.trim_start_matches("minecraft:").replace('_', " ")));
+            return;
+        };
+        // The game's own slot numbers of the inventory menu: 0..8 the hotbar, 9..35 the main part.
+        let screen = std::mem::replace(&mut game.screen, Screen::Inventory);
+        let done = game.menu_ops(&[(Some(from), HAND as i32, horizon_client::menu::Input::Swap)]);
+        game.screen = screen;
+        if !done {
+            say("Easy: the swap failed");
+            return;
+        }
+    }
     if game.selected != HAND {
+        STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            s.easy_prev.get_or_insert(game.selected);
+            s.easy_ticks = 0;
+        });
         game.selected = HAND;
     }
-    let selected = HAND;
-    let has = |stack: &Option<_>| -> bool { stack.as_ref().is_some_and(|stack: &horizon_client::items::ItemStack| &*stack.item == item.as_str()) };
-    if has(&game.inventory[selected]) {
+}
+
+/// Each tick: the slot held before Easy Place took the ninth comes back once the use button is up
+/// and a couple of ticks have passed (so the placing went out from the ninth first).
+/// Closes the panel when it is open (another mod's panel took the screen).
+pub(super) fn close_panel(game: &Game<'_>) {
+    if STATE.with(|cell| cell.borrow().panel) {
+        act(game, Act::Close);
+    }
+}
+
+pub(super) fn tick_mut(game: &mut Game<'_>) {
+    if !game.native_on(ID) || !game.native_window() || !game.native_playing() || game.player.is_none() {
         return;
     }
-    let Some(from) = (0..36).find(|&i| i != selected && has(&game.inventory[i])) else {
-        say(&format!("Easy: no {} in your inventory", item.trim_start_matches("minecraft:").replace('_', " ")));
-        return;
-    };
-    // The game's own slot numbers of the inventory menu: 0..8 the hotbar, 9..35 the main part.
-    let slot = from;
-    let screen = std::mem::replace(&mut game.screen, Screen::Inventory);
-    let done = game.menu_ops(&[(Some(slot), selected as i32, horizon_client::menu::Input::Swap)]);
-    game.screen = screen;
-    if !done {
-        say("Easy: the swap failed");
+    // One panel at a time: this panel opening closes the hand editor.
+    let opened = STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let opened = s.panel && !s.panel_seen;
+        s.panel_seen = s.panel;
+        opened
+    });
+    if opened {
+        crate::game::punchy::close_edit(game);
     }
-    STATE.with(|cell| cell.borrow_mut().easy_wait = if done { 3 } else { 20 });
+    let back = STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let prev = s.easy_prev?;
+        if game.right {
+            s.easy_ticks = 0;
+            return None;
+        }
+        s.easy_ticks = s.easy_ticks.saturating_add(1);
+        if s.easy_ticks < 3 {
+            return None;
+        }
+        s.easy_prev = None;
+        Some(prev)
+    });
+    if let Some(prev) = back {
+        game.selected = prev;
+    }
 }
 
 pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {

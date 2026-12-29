@@ -2048,6 +2048,17 @@ impl Game<'_> {
         let _ = (event, real);
         false
     }
+    /// The attack (left) button went down while playing, from a mouse, the touch Break button or a
+    /// controller. A mod that draws things the crosshair can aim at injects here (HEAD,
+    /// cancellable) and breaks with `true` to take the press, so it does not hit the block behind.
+    /// LumiNyx's own hook point.
+    pub(super) fn mods_claim_attack(&mut self) -> bool {
+        false
+    }
+    /// The use (right) button went down while playing, before the click is queued: a mod may set
+    /// the held slot here and it is announced to the server before the use goes out. LumiNyx's own
+    /// hook point.
+    pub(super) fn mods_before_use(&mut self) {}
     /// Once a tick, with the whole game in hand (`&mut`), while playing on this client or a
     /// server: a mod injects here (HEAD) when it has to change the player's inventory or state.
     /// LumiNyx's own hook point; Litematica's Easy Place swaps the held block here.

@@ -87,6 +87,16 @@ bindings = [
 ]
 
 [[injection]]
+id = "attack"
+kind = "HEAD"
+cancellable = true
+target = "horizon_client::game::native_hooks::Game<'_>::mods_claim_attack"
+helper = "attack.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+[[injection]]
 id = "mouse"
 kind = "HEAD"
 cancellable = true
@@ -105,6 +115,30 @@ kind = "HEAD"
 target = "horizon_client::game::native_hooks::Game<'_>::native_compute_fov"
 helper = "fov.rs"
 bindings = [
+  { name = "partial", ty = "f32", value = "partial" },
   { name = "camera", ty = "[f64; 3]", value = "camera" },
   { name = "degrees", ty = "&mut f32", value = "&mut *degrees" },
+]
+
+# The settings page in Options > Mods.
+[[injection]]
+id = "settings"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::native_settings"
+helper = "settings.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "buttons", ty = "&mut Vec<String>", value = "&mut *buttons" },
+]
+
+[[injection]]
+id = "click"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::native_settings_click"
+helper = "click.rs"
+bindings = [
+  { name = "game", ty = "&crate::game::Game<'_>", value = "&*self" },
+  { name = "mod_id", ty = "&str", value = "mod_id" },
+  { name = "button", ty = "usize", value = "button" },
 ]

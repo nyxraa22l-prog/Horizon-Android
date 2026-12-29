@@ -105,6 +105,16 @@ bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
 ]
 
+# Easy Place: when the use button goes down, the wanted block comes to the ninth slot.
+[[injection]]
+id = "use"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_before_use"
+helper = "use.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
 # Lock: the click that would place a wrong block ends here (on a server).
 [[injection]]
 id = "lock"
