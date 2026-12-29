@@ -234,6 +234,10 @@ enum Tab {
     Look,
     /// Live Board's one page of settings.
     Live,
+    /// Live Board's front page: a few buttons and four switches.
+    LiveHome,
+    /// Live Board's short guide to Termux.
+    LiveGuide,
     Microphones,
     Speakers,
     Create,
@@ -384,7 +388,7 @@ pub fn open() {
         // Back on the page it was left on, unless that was a sub-page.
         s.tab = s.tab.home();
         s.live = false;
-        if s.tab == Tab::Live {
+        if matches!(s.tab, Tab::Live | Tab::LiveHome | Tab::LiveGuide) {
             s.tab = Tab::Home;
         }
         s.actions.push(Action::RefreshDevices);
@@ -396,7 +400,7 @@ pub fn open_live() {
     open();
     with_state(|s| {
         s.live = true;
-        s.tab = Tab::Live;
+        s.tab = Tab::LiveHome;
         s.actions.clear();
     });
 }
@@ -605,13 +609,14 @@ fn input(s: &State, field: Field, placeholder: &str, secret: bool) -> Kind {
 fn sidebar(s: &State, f: &Frame) -> Vec<Widget> {
     let r = f.side;
     let mut out = Vec::new();
-    if s.tab == Tab::Home || s.tab == Tab::Live {
+    if s.tab == Tab::Home || s.tab == Tab::LiveHome {
         let w = (r[2] * 0.5).floor();
         out.push(Widget { id: 952, rect: [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]], kind: button("Done", Act::Close) });
     } else {
         let back = match s.tab {
             Tab::Microphones | Tab::Speakers => Tab::Audio,
             Tab::Create | Tab::Password(_) => Tab::Groups,
+            Tab::Live | Tab::LiveGuide => Tab::LiveHome,
             _ => Tab::Home,
         };
         let w = (r[2] * 0.5).floor();
@@ -633,6 +638,8 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
         Tab::Talking => 4,
         Tab::Look => 5,
         Tab::Live => 11,
+        Tab::LiveHome => 12,
+        Tab::LiveGuide => 13,
         Tab::Microphones => 6,
         Tab::Speakers => 7,
         Tab::Create => 8,
@@ -842,6 +849,35 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             col.put(ROW, Kind::Slider { id: Slider::HudScale, label: "Size".into(), value: p.hud_scale, min: 1.0, max: 3.0, text: format!("{:.2}x", p.hud_scale), meter: None });
             col.heading("CHAT");
             col.put(ROW, Kind::Toggle { label: "Messages in chat (connected, mute...)".into(), on: p.announce, act: set("announce", !p.announce) });
+        }
+        Tab::LiveHome => {
+            let val = |i: usize| v.live.iter().find(|r| r.index == i).map(|r| r.value.clone()).unwrap_or_default();
+            col.put(ROW, Kind::Button { label: "Tes komentar".into(), lit: None, act: Act::Do(Action::LiveTest), primary: true });
+            col.put(ROW, button(format!("Mode: {}", if val(9) == "Floating" { "Melayang" } else { "Layar" }), Act::Do(Action::Live(9))));
+            col.put(ROW, button("Semua pengaturan", Act::Go(Tab::Live)));
+            col.put(ROW, button("Panduan Termux", Act::Go(Tab::LiveGuide)));
+            col.heading("NYALA / MATI");
+            let sound = val(14);
+            col.row(ROW, vec![
+                Kind::Toggle { label: "Komentar".into(), on: val(2) == "On", act: Act::Do(Action::Live(2)) },
+                Kind::Toggle { label: "Melayang".into(), on: val(9) == "Floating", act: Act::Do(Action::Live(9)) },
+                Kind::Toggle { label: "Catatan".into(), on: val(0) == "On", act: Act::Do(Action::Live(0)) },
+                Kind::Toggle { label: format!("Suara {}", sound), on: sound != "Off", act: Act::Do(Action::Live(14)) },
+            ]);
+        }
+        Tab::LiveGuide => {
+            col.heading("1. PASANG TERMUX");
+            col.text("Install Termux, buka sekali, ketik:", DIM);
+            col.text("pkg upgrade -y", WHITE);
+            col.heading("2. JALANKAN SKRIP");
+            col.text("Kirim file liveboard-setup.sh ke HP, ketik:", DIM);
+            col.text("bash ~/storage/downloads/liveboard-setup.sh", WHITE);
+            col.text("Isi username TikTok satu kali saja.", DIM);
+            col.heading("3. KETIK tt");
+            col.text("Tiap mau live buka Termux, ketik: tt", DIM);
+            col.text("Ganti akun: tt ganti", DIM);
+            col.heading("4. MULAI LIVE");
+            col.text("Buka game, tekan F9. Titik hijau = terhubung.", DIM);
         }
         Tab::Live => {
             let mut group = String::new();
@@ -1484,7 +1520,9 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
             Tab::Speakers => "Audio > Speakers",
             Tab::Talking => "Talking",
             Tab::Look => "Customize",
-            Tab::Live => "Settings",
+            Tab::Live => "Pengaturan",
+            Tab::LiveHome => "Menu komentar TikTok",
+            Tab::LiveGuide => "Panduan Termux",
         };
             small(batch, atlas, sub, ix + 21.0, p[1] + 17.0, (190, 190, 190, 255));
             // The close button and the connection chip.
@@ -1809,7 +1847,11 @@ pub fn key(key: winit::keyboard::KeyCode) -> bool {
                     go(s, Tab::Groups);
                     true
                 }
-                Tab::Home | Tab::Live => false,
+                Tab::Home | Tab::LiveHome => false,
+                Tab::Live | Tab::LiveGuide => {
+                    go(s, Tab::LiveHome);
+                    true
+                }
                 _ => {
                     go(s, Tab::Home);
                     true
