@@ -44,6 +44,15 @@ bindings = [
 ]
 
 [[injection]]
+id = "frame"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::Game<'_>::mods_menu_frame"
+helper = "frame.rs"
+bindings = [
+  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
+]
+
+[[injection]]
 id = "commands"
 kind = "HEAD"
 target = "horizon_client::game::native_hooks::Game<'_>::native_commands"

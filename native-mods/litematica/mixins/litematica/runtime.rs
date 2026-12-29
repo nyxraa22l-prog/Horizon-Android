@@ -668,6 +668,11 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
     let back = STATE.with(|cell| {
         let mut s = cell.borrow_mut();
         let prev = s.easy_prev?;
+        if game.selected != HAND {
+            // The player chose another slot themselves: nothing is put back over their choice.
+            s.easy_prev = None;
+            return None;
+        }
         if game.right {
             s.easy_ticks = 0;
             return None;

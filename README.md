@@ -7,11 +7,11 @@
 # <p align="center">Horizon Android</p>
 
 <p align="center">
-  <a href="https://github.com/GoyDevv/Horizon-Android/releases"><img src="https://img.shields.io/badge/Release-v1.0.0-7C4DFF?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.0.0" /></a>
-  <a href="https://discord.gg/CjyWBu2mC7"><img src="https://img.shields.io/badge/Discord-Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
-  <a href="https://github.com/GoyDevv/Horizon-Android"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
-  <a href="https://github.com/GoyDevv/Horizon-Android"><img src="https://img.shields.io/badge/Rust-2024%20(wgpu)-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024" /></a>
-  <a href="https://github.com/GoyDevv/Horizon-Android"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
+  <a href="https://github.com/nyxraa22l-prog/Horizon-Android/releases"><img src="https://img.shields.io/badge/Release-v1.0.0-7C4DFF?style=for-the-badge&logo=android&logoColor=white" alt="Release v1.0.0" /></a>
+  <a href="https://discord.gg/YUPg39CAs"><img src="https://img.shields.io/badge/Discord-Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://github.com/nyxraa22l-prog/Horizon-Android"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
+  <a href="https://github.com/nyxraa22l-prog/Horizon-Android"><img src="https://img.shields.io/badge/Rust-2024%20(wgpu)-B7410E?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024" /></a>
+  <a href="https://github.com/nyxraa22l-prog/Horizon-Android"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge" alt="License: MIT" /></a>
 </p>
 
@@ -19,7 +19,7 @@ A high-performance native Android port of **Horizon**, rewriting Minecraft: Java
 
 **Android 9+ (API 28–35) · Vulkan 1.0+ / GLES 3.0 · Full SAF Read & Write · In-App GitHub Updater · Material 3 Launcher · 260 FPS Uncapped · Java Multiplayer**
 
-[Download Latest Release (v1.0.0)](https://github.com/GoyDevv/Horizon-Android/releases) · [Discord](https://discord.gg/CjyWBu2mC7) · [Build Guide](docs/android.md) · [Contributing](CONTRIBUTING_ANDROID.md) · [Report Bug](https://github.com/GoyDevv/Horizon-Android/issues)
+[Download Latest Release (v1.0.0)](https://github.com/nyxraa22l-prog/Horizon-Android/releases) · [Discord](https://discord.gg/YUPg39CAs) · [Build Guide](docs/android.md) · [Contributing](CONTRIBUTING_ANDROID.md) · [Report Bug](https://github.com/nyxraa22l-prog/Horizon-Android/issues)
 
 ---
 

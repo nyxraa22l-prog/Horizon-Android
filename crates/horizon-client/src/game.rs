@@ -18493,6 +18493,7 @@ impl Game<'_> {
                     self.catchup_tick = false;
                     self.extras_frame(elapsed);
                     self.mods_frame(elapsed);
+                    self.mods_menu_frame();
                     self.poll_moved_extras();
                     self.extras_retry()?;
                     self.apply_mouse_look();

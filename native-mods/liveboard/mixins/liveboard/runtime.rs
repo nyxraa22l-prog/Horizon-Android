@@ -260,7 +260,6 @@ pub(super) fn tick(game: &mut Game<'_>) {
         STATE.with(|cell| cell.borrow_mut().panel = false);
     }
     pointer_sync(game);
-    menu_tick(game);
     let (kind, volume) = STATE.with(|cell| {
         let s = cell.borrow();
         (usize::from(s.settings[14]), VOLUMES[usize::from(s.settings[15])])
@@ -301,6 +300,14 @@ pub(super) fn attack(game: &mut Game<'_>) -> bool {
         }
         None => false,
     }
+}
+
+/// Each frame, paused or not: the menu answers a tap at once (F9 opens it, its buttons apply).
+pub(super) fn frame(game: &mut Game<'_>) {
+    if !game.native_on(ID) {
+        return;
+    }
+    menu_tick(game);
 }
 
 /// The buttons of the settings page (Options > Mods > Live Board): each setting with its value,

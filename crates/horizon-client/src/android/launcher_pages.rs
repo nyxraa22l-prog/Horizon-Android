@@ -2716,10 +2716,11 @@ impl Launcher {
                 "GitHub",
                 Action::Repository,
             );
+            let credit_text = loc("Based on Horizon Android by GoyDevv", "Tentang: berbasis Horizon Android oleh GoyDevv");
             let credit = ui.fit_text(
                 Face::Regular,
                 10.0,
-                "Tentang: berbasis Horizon Android oleh GoyDevv",
+                &credit_text,
                 (w - 290.0).max(60.0),
             );
             let credit_w = ui.measure(Face::Regular, 10.0, &credit);
@@ -4682,8 +4683,8 @@ impl Launcher {
         if modal.bundled_id == Some("voicechat") {
             // Credit for the setup, and the full description in the launcher's language.
             modal.author = loc(
-                "Horizon Built-in  •  settings by Nyxraa",
-                "Horizon Built-in  •  setelan oleh Nyxraa",
+                "LumiNyx Built-in  •  settings by Nyxraa",
+                "LumiNyx Built-in  •  setelan oleh Nyxraa",
             );
             modal.description = loc(
                 "Proximity voice chat for servers with Simple Voice Chat. Make and join groups (with a password if you like), pick your microphone and speakers, choose how you talk (hold a key or voice activation) and change how the menu and the on-screen status look. Press V to open the menu.",
@@ -5910,7 +5911,7 @@ impl Launcher {
                             theme_cfg.background_mode == BackgroundMode::Gradient,
                         ),
                         (
-                            "Horizon BG",
+                            "LumiNyx BG",
                             BackgroundMode::Horizon,
                             theme_cfg.background_mode == BackgroundMode::Horizon,
                         ),
@@ -7256,7 +7257,7 @@ impl Launcher {
                             "liteminer" => "Kaf",
                             "freecam" | "litematica" | "liveboard" => "Nyxraa",
                             "armorhud" | "customhud" | "freelook" => "Starling Extras",
-                            _ => "Horizon Built-in",
+                            _ => "LumiNyx Built-in",
                         }
                         .into(),
                         downloads: 0,

@@ -142,7 +142,7 @@ impl Default for Config {
             zero_latency_touch: true,
             fast_chunk_upload: true,
             disable_launcher_animations: false,
-            language_id: true,
+            language_id: false,
             disable_game_animations: false,
             last_name_changed: String::new(),
             custom_profile_name: String::new(),
@@ -1078,7 +1078,7 @@ impl Catalog {
                         enabled: true,
                         size_bytes: 0,
                         badge: "MOD",
-                        subtitle: format!("Built-in Horizon Mod  •  {b_desc}  •  {b_id}"),
+                        subtitle: format!("Built-in LumiNyx Mod  •  {b_desc}  •  {b_id}"),
                     });
                 }
             }

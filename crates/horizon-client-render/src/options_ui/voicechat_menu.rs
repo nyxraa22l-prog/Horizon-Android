@@ -852,6 +852,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
         }
         Tab::LiveHome => {
             let val = |i: usize| v.live.iter().find(|r| r.index == i).map(|r| r.value.clone()).unwrap_or_default();
+            col.text("By nyxraa  -  TikTok @nyxraa.a", DIM);
             col.put(ROW, Kind::Button { label: "Tes komentar".into(), lit: None, act: Act::Do(Action::LiveTest), primary: true });
             col.put(ROW, button(format!("Mode: {}", if val(9) == "Floating" { "Melayang" } else { "Layar" }), Act::Do(Action::Live(9))));
             col.put(ROW, button("Semua pengaturan", Act::Go(Tab::Live)));

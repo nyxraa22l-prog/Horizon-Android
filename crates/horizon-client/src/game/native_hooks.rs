@@ -2063,6 +2063,10 @@ impl Game<'_> {
     /// server: a mod injects here (HEAD) when it has to change the player's inventory or state.
     /// LumiNyx's own hook point; Litematica's Easy Place swaps the held block here.
     pub(super) fn mods_tick_mut(&mut self) {}
+    /// Once a frame (paused or not, on any screen), with the whole game in hand (`&mut`): a mod
+    /// injects here (HEAD) for what has to answer a tap at once, such as its own menu.
+    /// LumiNyx's own hook point; Live Board's menu is applied here.
+    pub(super) fn mods_menu_frame(&mut self) {}
     /// Extra textured block geometry for the frame's entity batch, camera-relative (a vertex at
     /// `block - camera` is that block's corner). A mod injects here (HEAD) and adds blocks with
     /// `block_model_vertices`; Litematica draws its ghost blocks this way.
