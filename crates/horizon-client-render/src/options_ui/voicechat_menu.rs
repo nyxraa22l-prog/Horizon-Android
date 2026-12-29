@@ -159,6 +159,8 @@ pub struct View {
     pub group_icon: Runs,
     pub swatches: Vec<(String, Runs, Runs)>,
     pub prefs: Prefs,
+    /// The Live Board menu's settings (when it is the menu that is open).
+    pub live: Vec<LiveRow>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -206,6 +208,18 @@ pub enum Action {
     LeaveGroup,
     /// A look preference (`Prefs::set`).
     Set(&'static str, String),
+    /// Live Board: setting number `.0` was clicked (it cycles), or Test chat.
+    Live(usize),
+    LiveTest,
+}
+
+/// A setting of the Live Board menu: which one, its name, its value now, and the group it sits in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LiveRow {
+    pub index: usize,
+    pub label: String,
+    pub value: String,
+    pub group: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -218,6 +232,8 @@ enum Tab {
     Audio,
     Talking,
     Look,
+    /// Live Board's one page of settings.
+    Live,
     Microphones,
     Speakers,
     Create,
@@ -321,6 +337,8 @@ struct Ripple {
 #[derive(Default)]
 struct State {
     open: bool,
+    /// The open menu is Live Board's, not Voice Chat's.
+    live: bool,
     tab: Tab,
     view: View,
     actions: Vec<Action>,
@@ -365,14 +383,34 @@ pub fn open() {
         s.ripples.clear();
         // Back on the page it was left on, unless that was a sub-page.
         s.tab = s.tab.home();
+        s.live = false;
+        if s.tab == Tab::Live {
+            s.tab = Tab::Home;
+        }
         s.actions.push(Action::RefreshDevices);
     });
+}
+
+/// The menu opened as Live Board's (one page of settings).
+pub fn open_live() {
+    open();
+    with_state(|s| {
+        s.live = true;
+        s.tab = Tab::Live;
+        s.actions.clear();
+    });
+}
+
+/// Whether the open menu is Live Board's.
+pub fn is_live() -> bool {
+    with_state(|s| s.open && s.live)
 }
 
 /// The Options screen closed: the menu with it.
 pub fn closed() {
     with_state(|s| {
         s.open = false;
+        s.live = false;
         s.dragging = None;
         s.focus = None;
     });
@@ -567,7 +605,7 @@ fn input(s: &State, field: Field, placeholder: &str, secret: bool) -> Kind {
 fn sidebar(s: &State, f: &Frame) -> Vec<Widget> {
     let r = f.side;
     let mut out = Vec::new();
-    if s.tab == Tab::Home {
+    if s.tab == Tab::Home || s.tab == Tab::Live {
         let w = (r[2] * 0.5).floor();
         out.push(Widget { id: 952, rect: [r[0] + (r[2] - w) / 2.0, r[1], w, r[3]], kind: button("Done", Act::Close) });
     } else {
@@ -594,6 +632,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
         Tab::Audio => 3,
         Tab::Talking => 4,
         Tab::Look => 5,
+        Tab::Live => 11,
         Tab::Microphones => 6,
         Tab::Speakers => 7,
         Tab::Create => 8,
@@ -803,6 +842,18 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             col.put(ROW, Kind::Slider { id: Slider::HudScale, label: "Size".into(), value: p.hud_scale, min: 1.0, max: 3.0, text: format!("{:.2}x", p.hud_scale), meter: None });
             col.heading("CHAT");
             col.put(ROW, Kind::Toggle { label: "Messages in chat (connected, mute...)".into(), on: p.announce, act: set("announce", !p.announce) });
+        }
+        Tab::Live => {
+            let mut group = String::new();
+            for row in &v.live {
+                if row.group != group {
+                    col.heading(&row.group);
+                    group = row.group.clone();
+                }
+                col.put(ROW, button(format!("{}: {}", row.label, row.value), Act::Do(Action::Live(row.index))));
+            }
+            col.y += 2.0;
+            col.put(ROW, Kind::Button { label: "Test chat".into(), lit: None, act: Act::Do(Action::LiveTest), primary: true });
         }
         Tab::Microphones | Tab::Speakers => {
             let input = s.tab == Tab::Microphones;
@@ -1421,7 +1472,7 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
             if !s.view.icon.is_empty() {
                 icon(batch, atlas, &s.view.icon.clone(), ix, iy, 1.0);
             }
-            label(batch, atlas, "Complex Voice Chat", ix + 21.0, p[1] + 7.0, WHITE, true);
+            label(batch, atlas, if s.live { "Live Board" } else { "Complex Voice Chat" }, ix + 21.0, p[1] + 7.0, WHITE, true);
         let sub = match s.tab {
             Tab::Home => "Voice chat",
             Tab::Players => "Players",
@@ -1433,6 +1484,7 @@ pub fn draw(batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
             Tab::Speakers => "Audio > Speakers",
             Tab::Talking => "Talking",
             Tab::Look => "Customize",
+            Tab::Live => "Settings",
         };
             small(batch, atlas, sub, ix + 21.0, p[1] + 17.0, (190, 190, 190, 255));
             // The close button and the connection chip.
@@ -1757,7 +1809,7 @@ pub fn key(key: winit::keyboard::KeyCode) -> bool {
                     go(s, Tab::Groups);
                     true
                 }
-                Tab::Home => false,
+                Tab::Home | Tab::Live => false,
                 _ => {
                     go(s, Tab::Home);
                     true

@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -34,7 +34,7 @@ const MIN_SHOWN: f32 = 1.2;
 const NAME_COLORS: [u32; 8] = [0xFF6B6B, 0xFFB36B, 0xFFE36B, 0x8BEA7A, 0x6BE3D6, 0x6BA8FF, 0xB28BFF, 0xFF8BD0];
 
 /// The settings: a row each, its label and the values it cycles through.
-const ROWS: [(&str, &[&str]); 15] = [
+const ROWS: [(&str, &[&str]); 16] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
@@ -49,9 +49,27 @@ const ROWS: [(&str, &[&str]); 15] = [
     ("Filter", &["On", "Off"]),
     ("Distance", &["Near", "Normal", "Far"]),
     ("Rise", &["Off", "Slow", "Normal", "Fast"]),
-    ("Sound", &["On", "Off"]),
+    ("Sound", &["Ting", "Bell", "Pling", "Orb", "Off"]),
+    ("Volume", &["Low", "Medium", "High"]),
 ];
-const DEFAULTS: [u8; 15] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0];
+
+/// The settings menu: its groups and which settings each holds, in order.
+const MENU: [(&str, &[usize]); 4] = [
+    ("DISPLAY", &[3, 4, 5, 10, 6, 7]),
+    ("FLOATING", &[9, 12, 13, 8]),
+    ("NOTE", &[0, 1]),
+    ("CHAT AND SOUND", &[2, 11, 14, 15]),
+];
+
+/// Each sound: the game sound and the two pitches it plays (a short rising pair).
+const SOUNDS: [(&str, f32, f32); 4] = [
+    ("minecraft:block.note_block.chime", 1.2, 1.78),
+    ("minecraft:block.note_block.bell", 1.0, 1.5),
+    ("minecraft:block.note_block.pling", 1.0, 1.5),
+    ("minecraft:entity.experience_orb.pickup", 1.0, 1.4),
+];
+const VOLUMES: [f32; 3] = [0.8, 1.5, 2.5];
+const DEFAULTS: [u8; 16] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0, 2];
 /// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
 /// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
 struct Theme {
@@ -102,8 +120,10 @@ static LINKED: AtomicBool = AtomicBool::new(false);
 static WANT_CHAT: AtomicBool = AtomicBool::new(false);
 /// A new comment came on the screen: the tick plays its sound. And the settings hint was asked for.
 static SOUND: AtomicBool = AtomicBool::new(false);
-static HINT: AtomicBool = AtomicBool::new(false);
-const HINT_TEXT: &str = "[Live Board] The settings are in Options > Mods > Live Board.";
+/// F9 was pressed: the tick opens the settings menu (or closes it). And the ticks left before the
+/// second note of the sound.
+static MENU_KEY_HIT: AtomicBool = AtomicBool::new(false);
+static SECOND_NOTE: AtomicU8 = AtomicU8::new(0);
 const DISTANCE: [f64; 3] = [0.7, 1.0, 1.4];
 const RISE: [f64; 4] = [0.0, 0.06, 0.12, 0.2];
 
@@ -132,7 +152,7 @@ struct State {
     note_at: Option<Instant>,
     history: Vec<String>,
     loaded: bool,
-    settings: [u8; 15],
+    settings: [u8; 16],
     blocked: Vec<String>,
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
@@ -209,19 +229,22 @@ fn load(game: &Game<'_>) {
     });
 }
 
-fn save_settings(game: &Game<'_>, settings: &[u8; 15]) {
+fn save_settings(game: &Game<'_>, settings: &[u8; 16]) {
     let text: Vec<String> = settings.iter().map(|n| n.to_string()).collect();
     write_file(data_file(game, "settings.txt"), &text.join(","));
 }
 
 pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
-    if !pressed || !game.native_on(ID) || !game.native_window() || !game.native_playing() {
+    if !pressed || !game.native_on(ID) || !game.native_window() {
         return;
     }
-    if key == game.native_mod_key(ID, KEY, DEFAULT_KEY) {
+    // F9 opens the settings menu, and closes it again from inside it.
+    if key == game.native_mod_key(ID, MENU_KEY, DEFAULT_MENU_KEY) {
+        MENU_KEY_HIT.store(true, Ordering::Relaxed);
+        return;
+    }
+    if game.native_playing() && key == game.native_mod_key(ID, KEY, DEFAULT_KEY) {
         WANT_CHAT.store(true, Ordering::Relaxed);
-    } else if key == game.native_mod_key(ID, MENU_KEY, DEFAULT_MENU_KEY) {
-        HINT.store(true, Ordering::Relaxed);
     }
 }
 
@@ -237,11 +260,26 @@ pub(super) fn tick(game: &mut Game<'_>) {
         STATE.with(|cell| cell.borrow_mut().panel = false);
     }
     pointer_sync(game);
-    if SOUND.swap(false, Ordering::Relaxed) && game.native_playing() {
-        game.audio.play("minecraft:block.note_block.chime", None, 0.3, 1.3);
-    }
-    if HINT.swap(false, Ordering::Relaxed) && game.native_playing() {
-        game.native_chat(HINT_TEXT);
+    menu_tick(game);
+    let (kind, volume) = STATE.with(|cell| {
+        let s = cell.borrow();
+        (usize::from(s.settings[14]), VOLUMES[usize::from(s.settings[15])])
+    });
+    if kind < SOUNDS.len() && game.native_playing() {
+        if SOUND.swap(false, Ordering::Relaxed) {
+            game.audio.play(SOUNDS[kind].0, None, volume, SOUNDS[kind].1);
+            SECOND_NOTE.store(4, Ordering::Relaxed);
+        } else {
+            let left = SECOND_NOTE.load(Ordering::Relaxed);
+            if left > 0 {
+                SECOND_NOTE.store(left - 1, Ordering::Relaxed);
+                if left == 1 {
+                    game.audio.play(SOUNDS[kind].0, None, volume, SOUNDS[kind].2);
+                }
+            }
+        }
+    } else {
+        SOUND.store(false, Ordering::Relaxed);
     }
     if WANT_CHAT.swap(false, Ordering::Relaxed) && game.native_playing() {
         load(game);
@@ -284,6 +322,59 @@ pub(super) fn click(game: &Game<'_>, button: usize) {
     } else if button == ROWS.len() {
         act(game, Act::Test);
     }
+}
+
+/// The settings menu (the Voice Chat menu's look): F9 or `/live` opens it over the world, F9 or
+/// Done closes it. Each tick while it is open: what was clicked is applied and the rows are shown.
+fn menu_tick(game: &mut Game<'_>) {
+    use horizon_client::options_ui::{Page, voicechat_menu as menu};
+    if MENU_KEY_HIT.swap(false, Ordering::Relaxed) {
+        if menu::is_live() {
+            let _ = game.options_key(winit::keyboard::KeyCode::Escape, None);
+            return;
+        }
+        if game.native_playing() && game.screen == Screen::Playing && !menu::is_open() {
+            load(game);
+            game.capture(false);
+            game.open_options_at(true, Page::Credits);
+            game.ui.options.in_world = true;
+            menu::open_live();
+        }
+    }
+    if !menu::is_live() {
+        return;
+    }
+    if game.screen != Screen::Options || !menu::shows(&game.ui.options) {
+        menu::closed();
+        if game.screen == Screen::Playing {
+            game.capture(true);
+        }
+        return;
+    }
+    if menu::take_done() {
+        let _ = game.options_key(winit::keyboard::KeyCode::Escape, None);
+        return;
+    }
+    for action in menu::take_actions() {
+        match action {
+            menu::Action::Live(i) if i < ROWS.len() => act(game, Act::Cycle(i)),
+            menu::Action::LiveTest => act(game, Act::Test),
+            _ => {}
+        }
+    }
+    let settings = STATE.with(|cell| cell.borrow().settings);
+    let mut rows = Vec::new();
+    for (group, indexes) in MENU {
+        for &index in indexes {
+            rows.push(menu::LiveRow {
+                index,
+                label: ROWS[index].0.to_owned(),
+                value: ROWS[index].1[usize::from(settings[index])].to_owned(),
+                group: group.to_owned(),
+            });
+        }
+    }
+    menu::set_view(menu::View { state: "Live Board".into(), state_good: true, live: rows, ..Default::default() });
 }
 
 pub(super) fn commands(commands: &mut Vec<&'static str>) {
@@ -347,7 +438,7 @@ pub(super) fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
                     let list = STATE.with(|cell| cell.borrow().blocked.join(", "));
                     game.native_chat(&format!("[Live Board] Hidden words: {}", if list.is_empty() { "none" } else { &list }));
                 }
-                _ => game.native_chat(HINT_TEXT),
+                _ => MENU_KEY_HIT.store(true, Ordering::Relaxed),
             }
         }
         "note" => {
@@ -498,21 +589,28 @@ fn hidden(s: &State, name: &str, text: &str) -> bool {
 }
 
 /// A world point on the screen, and how far in front of the camera it is; none behind the camera.
-fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32)> {
+fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32, f64, f64)> {
     let p = game.native_player()?;
-    Some(match CAMERA.with(|c| c.get()) {
+    let (cam, fov, partial) = match CAMERA.with(|c| c.get()) {
         Some((cam, fov, partial)) => (glam::DVec3::from_array(cam), fov, partial),
         None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0, 1.0),
+    };
+    // This frame's own camera, set before the HUD is drawn (the FOV hook comes a frame later).
+    Some(match game.mods_view {
+        Some((c, yaw, pitch, partial)) => (glam::DVec3::from_array(c), fov, partial, f64::from(yaw), f64::from(pitch)),
+        None => {
+            let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
+            if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
+                yaw += 180.0;
+                pitch = -pitch;
+            }
+            (cam, fov, partial, yaw, pitch)
+        }
     })
 }
 
 fn project(game: &Game<'_>, point: glam::DVec3, w: f32, h: f32) -> Option<([f32; 2], f32)> {
-    let (cam, fov, partial) = camera_pos(game)?;
-    let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
-    if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
-        yaw += 180.0;
-        pitch = -pitch;
-    }
+    let (cam, fov, partial, yaw, pitch) = camera_pos(game)?;
     let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
     let f = glam::DVec3::new(-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos());
     let r = f.cross(glam::DVec3::Y).normalize_or_zero();
@@ -742,7 +840,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 Some(mut b) => {
                     b.at = Instant::now();
                     s.shown.push(b);
-                    if s.settings[14] == 0 {
+                    if s.settings[14] != 4 {
                         SOUND.store(true, Ordering::Relaxed);
                     }
                 }
@@ -857,7 +955,7 @@ fn hit(rect: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= rect[0] && p[0] < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3]
 }
 
-fn items(settings: &[u8; 15]) -> Vec<Item> {
+fn items(settings: &[u8; 16]) -> Vec<Item> {
     let mut out = Vec::new();
     for (i, (_, values)) in ROWS.iter().enumerate() {
         out.push(Item {

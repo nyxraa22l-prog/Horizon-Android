@@ -4,7 +4,8 @@
 pub(super) fn run(game: &mut crate::game::Game<'_>) {
     use crate::game::official_voicechat as m;
     use horizon_client::options_ui::voicechat_menu as menu;
-    if !menu::is_open() {
+    // Live Board's menu is run by Live Board.
+    if !menu::is_open() || menu::is_live() {
         return;
     }
     menu::set_indonesian(horizon_client::ui_theme::i18n::indonesian());

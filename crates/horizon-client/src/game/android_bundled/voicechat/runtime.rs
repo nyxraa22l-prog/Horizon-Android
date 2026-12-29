@@ -324,6 +324,7 @@ pub(super) fn sync_menu(game: &mut crate::game::Game<'_>) {
             Action::Set(key, value) => {
                 s.look.set(key, &value);
             }
+            Action::Live(_) | Action::LiveTest => {}
         }
     }
     for (channel, data) in out {

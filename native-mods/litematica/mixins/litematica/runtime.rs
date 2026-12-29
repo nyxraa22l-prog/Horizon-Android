@@ -85,6 +85,12 @@ struct State {
     layer_done: u32,
     layer_total: u32,
     layer_at: Option<Instant>,
+    /// Blocks still to place in the whole schematic, and blocks in all (counted every few seconds,
+    /// and when the panel closes).
+    left_total: u32,
+    total_blocks: u32,
+    /// When the panel last closed: its summary shows for a few seconds.
+    toast_at: Option<Instant>,
     /// The ghost block the crosshair is on.
     aim: String,
     status: String,
@@ -393,6 +399,40 @@ fn placed(state: &State) -> Option<([i32; 3], [i32; 3])> {
     Some((state.origin, schem::turned_size(schematic.size, state.turns)))
 }
 
+/// Counts what is still to place, now (when the panel closes, for its summary).
+fn count_left(game: &Game<'_>, state: &mut State) {
+    let Some(schematic) = state.schematic.as_ref() else { return };
+    let (origin, mirror, turns) = (state.origin, state.mirror, state.turns);
+    let mut left: HashMap<String, u32> = HashMap::new();
+    let mut missing_total = 0u32;
+    for block in &schematic.blocks {
+        let at = place(origin, mirror, turns, schematic.size, block.pos);
+        if state.expected.get(usize::from(block.id)).copied().flatten() == Some(game.world.block(at[0], at[1], at[2])) {
+            continue;
+        }
+        missing_total += 1;
+        if let Some(name) = schematic.palette.get(usize::from(block.id)) {
+            *left.entry(schem::short_name(name).to_owned()).or_insert(0) += 1;
+        }
+    }
+    let total = schematic.blocks.len() as u32;
+    state.remaining = left;
+    state.remaining_at = Some(Instant::now());
+    state.left_total = missing_total;
+    state.total_blocks = total;
+}
+
+/// Colour of a progress percentage: red far off, yellow halfway, green nearly done.
+fn percent_color(percent: u32) -> u32 {
+    if percent >= 80 {
+        0x66DD66
+    } else if percent >= 35 {
+        0xFFD060
+    } else {
+        0xFF7070
+    }
+}
+
 fn act(game: &Game<'_>, action: Act) {
     STATE.with(|cell| {
         let mut state = cell.borrow_mut();
@@ -437,6 +477,8 @@ fn act(game: &Game<'_>, action: Act) {
             }
             Act::Materials => state.show_materials = !state.show_materials,
             Act::Close => {
+                count_left(game, state);
+                state.toast_at = Some(Instant::now());
                 state.panel = false;
                 state.show_materials = false;
                 state.hold = None;
@@ -799,20 +841,24 @@ pub(super) fn frame(game: &Game<'_>, camera: [f64; 3], lines: &mut Vec<horizon_c
             state.ghost = Ghost { base: camera, verts };
             state.cache = Cache { key: Some(key), at: Some(Instant::now()), boxes, cells };
         }
-        // The whole list of what is left, only while the material list is open.
-        if state.show_materials && state.remaining_at.is_none_or(|at| at.elapsed().as_millis() >= 2000) {
+        // What is left: per kind (the material list) and in all (the progress), every few seconds.
+        if state.remaining_at.is_none_or(|at| at.elapsed().as_millis() >= if state.show_materials { 2000 } else { 3000 }) {
             let mut left: HashMap<String, u32> = HashMap::new();
+            let mut missing_total = 0u32;
             for block in &schematic.blocks {
                 let at = place(origin, mirror, turns, schematic.size, block.pos);
                 if state.expected.get(usize::from(block.id)).copied().flatten() == Some(game.world.block(at[0], at[1], at[2])) {
                     continue;
                 }
+                missing_total += 1;
                 if let Some(name) = schematic.palette.get(usize::from(block.id)) {
                     *left.entry(schem::short_name(name).to_owned()).or_insert(0) += 1;
                 }
             }
             state.remaining = left;
             state.remaining_at = Some(Instant::now());
+            state.left_total = missing_total;
+            state.total_blocks = schematic.blocks.len() as u32;
         }
         // How much of the selected layer is already right.
         if let Some(layer) = state.layer {
@@ -1018,6 +1064,49 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 soft(game, batch, [x - 4.0, y - 3.0, width + 8.0, 13.0], 0xA00E1218);
                 game.native_text(batch, &text, [x, y], color, true);
             }
+            // The progress: a summary for a few seconds after the panel closes, then a small
+            // line in the corner while the ghost is shown.
+            let lines: Vec<(String, u32)> = STATE.with(|cell| {
+                let s = cell.borrow();
+                if s.schematic.is_none() || !s.visible || s.total_blocks == 0 {
+                    return Vec::new();
+                }
+                let done = s.total_blocks.saturating_sub(s.left_total);
+                let percent = done * 100 / s.total_blocks;
+                let layer = s.layer.map(|l| {
+                    if s.layer_total > 0 {
+                        let p = s.layer_done * 100 / s.layer_total;
+                        (format!("Layer {}: {p}%  ({}/{})", l + 1, s.layer_done, s.layer_total), percent_color(p))
+                    } else {
+                        (format!("Layer {}", l + 1), 0xB8C0CC)
+                    }
+                });
+                if s.toast_at.is_some_and(|at| at.elapsed().as_secs_f32() < 7.0) {
+                    let name = s.files.get(s.file).map_or("Litematica", |n| n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem));
+                    let mut out = vec![(format!("{name}: {percent}% done  ({done}/{})", s.total_blocks), percent_color(percent))];
+                    if s.left_total == 0 {
+                        out.push(("Everything is placed".to_owned(), 0x66DD66));
+                    } else {
+                        let mut kinds: Vec<(&String, &u32)> = s.remaining.iter().collect();
+                        kinds.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+                        let list: Vec<String> = kinds.iter().take(3).map(|(n, c)| format!("{} x{c}", n.replace('_', " "))).collect();
+                        out.push((format!("Missing {}: {}", s.left_total, list.join(", ")), 0xB8C0CC));
+                    }
+                    out.extend(layer);
+                    out
+                } else {
+                    let mut out = vec![(format!("Litematica {percent}%"), percent_color(percent))];
+                    out.extend(layer);
+                    out
+                }
+            });
+            let toast = STATE.with(|cell| cell.borrow().toast_at.is_some_and(|at| at.elapsed().as_secs_f32() < 7.0));
+            for (n, (line, color)) in lines.iter().enumerate() {
+                let width = game.native_text_width(line);
+                let (x, y) = if toast { ((w - width) / 2.0, 24.0 + n as f32 * 13.0) } else { (6.0, 22.0 + n as f32 * 12.0) };
+                soft(game, batch, [x - 4.0, y - 3.0, width + 8.0, 13.0], 0xA00E1218);
+                game.native_text(batch, line, [x, y], *color, true);
+            }
         }
         return;
     }
@@ -1070,8 +1159,20 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         } else {
             Vec::new()
         };
-        let near = if s.schematic.is_some() { format!("Near: {} missing, {} wrong", s.missing, s.wrong) } else { String::new() };
-        (items(&s), s.hold.map(|hold| hold.act), [file, place_line, view_line, near, s.status.clone()], mats)
+        let progress = if s.schematic.is_some() && s.total_blocks > 0 {
+            let done = s.total_blocks.saturating_sub(s.left_total);
+            format!("Done {}%  ({}/{})", done * 100 / s.total_blocks, done, s.total_blocks)
+        } else {
+            String::new()
+        };
+        let near = if !s.status.is_empty() {
+            s.status.clone()
+        } else if s.schematic.is_some() {
+            format!("Near: {} missing, {} wrong", s.missing, s.wrong)
+        } else {
+            String::new()
+        };
+        (items(&s), s.hold.map(|hold| hold.act), [file, place_line, view_line, progress, near], mats)
     });
     soft(game, batch, [PANEL[0] - 1.0, PANEL[1] - 1.0, PANEL[2] + 2.0, PANEL[3] + 2.0], 0xB05A90E0);
     soft(game, batch, PANEL, 0xD00E1218);
@@ -1079,7 +1180,18 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
     game.native_text(batch, "Litematica", [9.0, 23.0], 0x9CC8FF, true);
     for (n, line) in lines.iter().enumerate() {
         let text = clip_w(game, line, 198.0);
-        game.native_text(batch, &text, [8.0, 36.0 + n as f32 * 10.0], if n == 0 { 0xFFFFFF } else { 0xB8C0CC }, true);
+        let color = if n == 0 {
+            0xFFFFFF
+        } else if n == 3 && !line.is_empty() {
+            let done = STATE.with(|cell| {
+                let s = cell.borrow();
+                if s.total_blocks > 0 { s.total_blocks.saturating_sub(s.left_total) * 100 / s.total_blocks } else { 0 }
+            });
+            percent_color(done)
+        } else {
+            0xB8C0CC
+        };
+        game.native_text(batch, &text, [8.0, 36.0 + n as f32 * 10.0], color, true);
     }
     for item in &items {
         button(game, batch, item, held == Some(item.act));

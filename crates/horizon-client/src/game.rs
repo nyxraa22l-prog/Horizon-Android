@@ -2568,6 +2568,9 @@ struct Game<'a> {
     waypoints: horizon_client::locator_bar::ClientWaypoints,
     /// The camera the last frame drew from (position, yaw, pitch, fov), for the locator bar.
     locator_camera: Option<([f64; 3], f32, f32, f32)>,
+    /// This frame's camera (position, yaw, pitch, partial tick), set before the HUD is drawn, for
+    /// mods that put things in the world on the HUD (LumiNyx's Live Board).
+    mods_view: Option<([f64; 3], f32, f32, f32)>,
     /// `LocalPlayer.postEffects`: the chains the server has the screen run
     /// (`ClientboundPostEffectsPacket`), in order.
     post_effects: Vec<String>,
@@ -15094,6 +15097,7 @@ impl Game<'_> {
             ),
         };
         let (view_yaw, view_pitch) = self.shaken_view(view_yaw, view_pitch);
+        self.mods_view = Some((camera.to_array(), view_yaw, view_pitch, camera_alpha as f32));
         self.audio
             .set_listener([camera.x, camera.y, camera.z], view_yaw, view_pitch);
         let block = [
@@ -19086,6 +19090,7 @@ impl<'a> Game<'a> {
             waypoint_styles: prepared.waypoint_styles,
             waypoints: Default::default(),
             locator_camera: None,
+            mods_view: None,
             post_effects: Vec::new(),
             spectated_post_effect: None,
             experience_display: Default::default(),
