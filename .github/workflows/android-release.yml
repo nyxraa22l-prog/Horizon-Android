@@ -146,6 +146,7 @@ jobs:
       - name: Build optimized public dev APK
         env:
           ABI: ${{ matrix.abi }}
+          CARGO_PROFILE_RELEASE_LTO: fat
         run: |
           python3 tools/android_build.py --abi "$ABI" --public --profile release \
             --sdk "$ANDROID_HOME" --java-home "${JAVA_HOME_17_X64:-$JAVA_HOME}" --gradle "$(command -v gradle)" \

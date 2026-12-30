@@ -367,7 +367,7 @@ impl Config {
             settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
             settings.inactivity_fps_limit = "minimized".into();
         }
-        if self.fast_chunk_upload {
+        if self.fast_chunk_upload && !self.super_perf_mode {
             settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
         } else if !self.super_perf_mode {
             settings.horizon.upload_budget_kib = 2048;
