@@ -2716,7 +2716,11 @@ impl Launcher {
                 "GitHub",
                 Action::Repository,
             );
-            let credit_text = loc("Based on Horizon Android by GoyDevv", "Tentang: berbasis Horizon Android oleh GoyDevv");
+            let credit_text = format!(
+                "LumiNyx v{}  ·  {}",
+                crate::updater::CURRENT_VERSION,
+                loc("Based on Horizon Android by GoyDevv", "Berbasis Horizon Android oleh GoyDevv")
+            );
             let credit = ui.fit_text(
                 Face::Regular,
                 10.0,

@@ -1751,11 +1751,12 @@ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) 
     let dh = (h - 12.0).clamp(264.0, 420.0);
     let dx = (w - dw) * 0.5;
     let dy = (h - dh) * 0.5;
-    let side_w = (dw * 0.25).clamp(114.0, 148.0);
-    let cx = dx + side_w + 16.0;
-    let cw = dw - side_w - 32.0;
-    let body_top = dy + 54.0;
-    let body_h = (dh - 64.0).max(160.0);
+    // The category tabs run along the top (under the header), so there is no side column.
+    let side_w = 0.0;
+    let cx = dx + 16.0;
+    let cw = dw - 32.0;
+    let body_top = dy + 92.0;
+    let body_h = (dh - 102.0).max(140.0);
     (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
 }
 
@@ -1888,7 +1889,7 @@ impl TouchUi {
             return None;
         }
 
-        let (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h) = hub_metrics(w, h);
+        let (dw, dh, dx, dy, _side_w, cx, cw, body_top, body_h) = hub_metrics(w, h);
         let content_pane = [cx - 4.0, body_top, cw + 8.0, body_h];
 
         // Handle ongoing real-time 3D resolution scale slider drag on Tab 0 (Recommended)
@@ -2363,10 +2364,10 @@ impl TouchUi {
             }
 
             // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
-            let tab_start_y = dy + 54.0;
+            let tab_w = (dw - 32.0) / 5.0;
             for ti in 0..5u8 {
-                let ty = tab_start_y + ti as f32 * 39.0;
-                if inside([dx + 10.0, ty, side_w - 16.0, 35.0]) {
+                let tx = dx + 16.0 + ti as f32 * tab_w;
+                if inside([tx, dy + 52.0, tab_w - 4.0, 32.0]) {
                     if self.hub_tab != ti {
                         self.hub_tab = ti;
                         self.hub_scroll = 0.0;
@@ -2879,7 +2880,7 @@ impl TouchUi {
         // Backdrop scrim & Modal Shell with expressive entrance slide
         let scrim_a = (185.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
         ui.fill(0.0, 0.0, w, h, rgba(6, 5, 14, scrim_a));
-        let (dw, dh, dx, dy_base, side_w, cx, cw, body_top_base, body_h) = hub_metrics(w, h);
+        let (dw, dh, dx, dy_base, _side_w, cx, cw, body_top_base, body_h) = hub_metrics(w, h);
         let slide_y = (1.0 - open_ease) * 18.0;
         let dy = dy_base + slide_y;
         let body_top = body_top_base + slide_y;
@@ -2888,8 +2889,6 @@ impl TouchUi {
         ui.rounded(dx, dy, dw, dh, 12.0, surface_bg);
 
         // Left Sidebar Background & Crisp 2px Dividers
-        ui.rounded(dx + 2.0, dy + 48.0, side_w, dh - 50.0, 8.0, sidebar_bg);
-        ui.fill(dx + side_w, dy + 48.0, 2.0, dh - 48.0, border_c);
         ui.fill(dx, dy + 46.0, dw, 2.0, border_c);
         ui.stroke_rounded(dx, dy, dw, dh, 12.0, 2.0, border_c);
 
@@ -2913,7 +2912,7 @@ impl TouchUi {
             dx + 52.0,
             dy + 7.0,
             text_c,
-            "Horizon Control Hub",
+            "LumiNyx Control",
         );
         ui.text(
             Face::Regular,
@@ -2954,23 +2953,21 @@ impl TouchUi {
             (Icon::MicrosoftGrid, "Buttons"),
             (Icon::Flask, "Advanced"),
         ];
-        let tab_start_y = dy + 54.0;
+        let tab_w = (dw - 32.0) / 5.0;
         for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
-            let ty = tab_start_y + ti as f32 * 39.0;
             let active = self.hub_tab == ti as u8;
-            let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
+            let tr = [dx + 16.0 + ti as f32 * tab_w, dy + 52.0, tab_w - 4.0, 30.0];
             if active {
-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 7.0, accent);
-                ui.stroke_rounded(tr[0], tr[1], tr[2], tr[3], 7.0, 2.0, color::with_alpha(text_c, 0.25));
-                ui.rounded(tr[0] - 4.0, tr[1] + 6.0, 3.0, 22.0, 1.5, accent_hi);
+                ui.rounded(tr[0], tr[1], tr[2], tr[3], 15.0, accent);
+            } else {
+                ui.stroke_rounded(tr[0], tr[1], tr[2], tr[3], 15.0, 1.5, border_c);
             }
             let fg = if active { theme.on_accent } else { muted_c };
-            ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
-            ui.text(
+            ui.icon(ic, tr[0] + 8.0, tr[1] + 7.0, 15.0, fg);
+            ui.centered_fit(
                 if active { Face::SemiBold } else { Face::Medium },
-                11.5,
-                tr[0] + 29.0,
-                tr[1] + 7.0,
+                10.5,
+                [tr[0] + 24.0, tr[1], tr[2] - 28.0, tr[3]],
                 fg,
                 lbl,
             );

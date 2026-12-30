@@ -9,10 +9,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const CURRENT_VERSION: &str = "1.0.2";
-pub const REPO: &str = "nyxraa22l-prog/Horizon-Android";
+pub const CURRENT_VERSION: &str = "1.1.0";
+pub const REPO: &str = "nyxraa22l-prog/LumiNyx-Launcher";
 /// Off until LumiNyx Launcher publishes its own releases.
-const UPDATE_CHECK_ENABLED: bool = false;
+const UPDATE_CHECK_ENABLED: bool = true;
 const MAX_HTTP_ATTEMPTS: u32 = 3;
 const APK_ZIP_MAGIC: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 
@@ -219,7 +219,7 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
             std::thread::sleep(std::time::Duration::from_millis(retry_backoff_ms(attempt)));
         }
         match ureq::get(&url)
-            .set("User-Agent", &format!("Horizon-Android/{CURRENT_VERSION}"))
+            .set("User-Agent", &format!("LumiNyx-Launcher/{CURRENT_VERSION}"))
             .set("Accept", "application/vnd.github.v3+json")
             .timeout(std::time::Duration::from_secs(12))
             .call()
@@ -334,7 +334,7 @@ fn open_download_with_retries(url: &str) -> Result<ureq::Response, String> {
             std::thread::sleep(std::time::Duration::from_millis(retry_backoff_ms(attempt)));
         }
         match ureq::get(url)
-            .set("User-Agent", &format!("Horizon-Android/{CURRENT_VERSION}"))
+            .set("User-Agent", &format!("LumiNyx-Launcher/{CURRENT_VERSION}"))
             .timeout(std::time::Duration::from_secs(60))
             .call()
         {

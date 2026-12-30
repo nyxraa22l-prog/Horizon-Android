@@ -106,6 +106,7 @@ def main():
     parser.add_argument('--public', action='store_true', help='Distribution APK: generated tables only; original resources download from Mojang')
     parser.add_argument('--dev-build', help='Public, non-debuggable dev channel label (separate .dev package)')
     parser.add_argument('--dev-version-code', type=int, help='Monotonically increasing dev channel version code')
+    parser.add_argument('--release-version', help='Public release number (X.Y.Z): names the APK version without the -dev suffix; needs --dev-build and --dev-version-code for the package and version code')
     parser.add_argument('--profile', choices=['release', 'fast', 'dev'], help='Public/candidate builds default to release (ThinLTO); local builds default to optimized fast')
     parser.add_argument('--gradle', type=Path, help='Gradle 8.14 executable (otherwise discover the cached distribution)')
     parser.add_argument('--check', action='store_true', help='Only type-check the Android target')
@@ -119,6 +120,9 @@ def main():
             parser.error('--dev-build requires --dev-version-code in 1..2100000000')
     elif args.dev_version_code is not None:
         parser.error('--dev-version-code requires --dev-build')
+    if args.release_version is not None:
+        if args.dev_build is None or not re.fullmatch(r'[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}', args.release_version):
+            parser.error('--release-version needs --dev-build and a number like 1.1.0')
     if args.profile is None:
         args.profile = 'release' if args.public or args.release_candidate else 'fast'
     if args.public:
@@ -225,7 +229,8 @@ def main():
     environment['ANDROID_HOME'] = str(args.sdk)
     variant = 'release' if args.release_candidate else 'debug'
     dev_properties = (['-PappId=com.nyxraa.luminyx.launcher', '-PdevBuild=' + args.dev_build,
-                       '-PdevVersionCode=' + str(args.dev_version_code)] if args.dev_build else [])
+                       '-PdevVersionCode=' + str(args.dev_version_code),
+                       *(['-PreleaseVersion=' + args.release_version] if args.release_version else [])] if args.dev_build else [])
     run([gradle, '--no-daemon', '-p', ROOT / 'packaging/android', '-Pabi=' + args.abi, '-PminSdk=' + str(min_sdk), *dev_properties, 'assemble' + variant.title()], cwd=ROOT, env=environment)
     apk = output / ('horizon-android-public.apk' if args.public else 'horizon-android-release.apk' if args.release_candidate else 'horizon-android.apk')
     shutil.copyfile(ROOT / f'.local/android/gradle-build/outputs/apk/{variant}/HorizonAndroid-{variant}.apk', apk)

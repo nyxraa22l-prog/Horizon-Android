@@ -1,0 +1,187 @@
+name: Android release
+run-name: Android release · ${{ inputs.version }}
+
+# Builds the signed APK and creates a DRAFT release; nothing goes public until it is published on the Releases page.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release number, like 1.1.0 (the app and build.gradle must already say it)
+        required: true
+        default: '1.1.0'
+
+permissions:
+  contents: write
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Only the luminyx branch may build a release (it signs with the repository's key).
+    if: ${{ github.ref == 'refs/heads/luminyx' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        abi: [arm64-v8a]
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/ci-target
+      HORIZON_TELEMETRY_URL: 'off'
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check the version number
+        run: |
+          [[ "$VERSION" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "Version must look like 1.1.0"; exit 1; }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with:
+          persist-credentials: false
+      - name: The app must already say this version
+        run: |
+          grep -q "CURRENT_VERSION: &str = \"$VERSION\"" crates/horizon-client/src/android/updater.rs || { echo "Set CURRENT_VERSION in updater.rs to $VERSION first"; exit 1; }
+          grep -q "getOrElse('$VERSION')" packaging/android/build.gradle || { echo "Set the default versionName in build.gradle to $VERSION first"; exit 1; }
+      - name: Keep the LumiNyx signing key between builds
+        if: github.ref == 'refs/heads/luminyx'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .local/signing
+          key: luminyx-signing-key-v1
+      - name: Restore the CI signing identity
+        env:
+          DEV_KEYSTORE: ${{ secrets.ANDROID_DEV_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          # A dedicated dev key wins when the repository has one; otherwise the release
+          # key signs dev builds too (the .dev package is a separate app, so the
+          # certificate is the only thing the APK carries -- never the key itself).
+          dev = os.environ.get('DEV_KEYSTORE', '')
+          release = os.environ.get('RELEASE_KEYSTORE', '')
+          if dev:
+              value, password, alias = dev, 'android', 'androiddebugkey'
+          elif release:
+              value = release
+              password = os.environ['RELEASE_KEYSTORE_PASSWORD']
+              alias = os.environ['RELEASE_KEY_ALIAS']
+          elif os.environ['GITHUB_REF'] == 'refs/heads/luminyx':
+              import subprocess
+              key = Path('.local/signing/luminyx.keystore')
+              if not key.exists():
+                  key.parent.mkdir(parents=True, exist_ok=True)
+                  subprocess.run(['keytool', '-genkeypair', '-keystore', str(key), '-storepass', 'android', '-keypass', 'android',
+                                  '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '10000', '-dname', 'CN=LumiNyx Launcher'], check=True)
+              value, password, alias = base64.b64encode(key.read_bytes()).decode(), 'android', 'androiddebugkey'
+          else:
+              raise SystemExit('Set ANDROID_KEYSTORE_BASE64 (or ANDROID_DEV_KEYSTORE_BASE64); see docs/android-dev-builds.md')
+          path = Path('.local/android/ci.keystore')
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_bytes(base64.b64decode(value, validate=True))
+          path.chmod(0o600)
+          # Gradle resolves a relative storeFile against packaging/android, so pass an
+          # absolute path and the credentials that belong to this keystore.
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
+              env.write(f'HORIZON_ANDROID_KEYSTORE={path.resolve()}\n')
+              env.write(f'HORIZON_ANDROID_KEYSTORE_PASSWORD={password}\n')
+              env.write(f'HORIZON_ANDROID_KEY_ALIAS={alias}\n')
+              env.write(f'HORIZON_ANDROID_KEY_PASSWORD={password}\n')
+          PY
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: '8.14'
+      - name: Install Android toolchain
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          rustup show
+          case "$ABI" in
+            arm64-v8a) target=aarch64-linux-android ;;
+            armeabi-v7a) target=armv7-linux-androideabi ;;
+            x86) target=i686-linux-android ;;
+            x86_64) target=x86_64-linux-android ;;
+          esac
+          rustup target add "$target"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cache/horizon-native
+            .local/ci-target
+          key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle') }}-${{ github.sha }}
+          restore-keys: |
+            android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle') }}-
+      - name: Check public source and packaging boundaries
+        run: |
+          python3 tools/check_public_tree.py
+          python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
+      # The native mods listed in native-mods/apply.txt are applied to this checkout (horizon-mixins), so the
+      # APK compiles them in. Before anything else is prepared in the checkout.
+      - name: Apply the native mods
+        run: |
+          bundles=()
+          for id in $(grep -v '^#' native-mods/apply.txt | tr -s ' ,\n' ' '); do
+            bundles+=("native-mods/$id/mixins/$id")
+          done
+          if [ "${#bundles[@]}" -gt 0 ]; then
+            bash packaging/android/native_apply.sh . "${bundles[@]}"
+          fi
+      - name: Prepare private engine inputs from official downloads
+        run: python3 tools/android_prepare.py --java-home "$JAVA_HOME"
+      - name: Build optimized public dev APK
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          python3 tools/android_build.py --abi "$ABI" --public --profile release \
+            --sdk "$ANDROID_HOME" --java-home "${JAVA_HOME_17_X64:-$JAVA_HOME}" --gradle "$(command -v gradle)" \
+            --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
+            --dev-build "release.${GITHUB_RUN_NUMBER}" \
+            --dev-version-code "$(python3 -c 'import os; a,b,c = map(int, os.environ["VERSION"].split(".")); print(a * 10000 + b * 100 + c)')" \
+            --release-version "$VERSION"
+      - name: Collect only audited APK and public metadata
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, shutil
+          from pathlib import Path
+          out = Path('dist')
+          out.mkdir()
+          sha, abi = os.environ['GITHUB_SHA'], os.environ['ABI']
+          name = f'LumiNyx-Launcher-{os.environ["VERSION"]}-{abi}.apk'
+          apk = out / name
+          shutil.copyfile(Path('.local/android/apk') / abi / 'horizon-android-public.apk', apk)
+          (out / 'SHA256SUMS.txt').write_text(f'{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}\n')
+          for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
+              shutil.copyfile(source, out / dest)
+          (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
+              'package': 'com.nyxraa.luminyx.launcher', 'version': os.environ['VERSION'],
+              'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write(f'### Release {os.environ["VERSION"]}: {abi}\n\nCommit: `{sha}`. A draft release was created; check it on the Releases page and publish it there.\n')
+          PY
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" \
+            --title "LumiNyx Launcher v$VERSION" \
+            --notes "LumiNyx Launcher v$VERSION. Based on Horizon Android by GoyDevv (MIT). Install the APK, then open the launcher."
+      - name: Remove signing key
+        if: always()
+        run: rm -f .local/android/ci.keystore .local/android/debug.keystore
