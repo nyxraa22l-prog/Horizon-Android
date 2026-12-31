@@ -752,9 +752,10 @@ class LauncherOverhaulTests(unittest.TestCase):
         self.assertNotIn('#[cfg(not(target_os = "android"))]\n        batch.depth_since', preview_fn)
         self.assertIn("let is_2d = corners.iter().all(|v| v.depth == 0.0);", hud)
 
-        # 4. MCPE top-left '...' draggable & screen-clamped button + Send Key in Recommended tab
+        # 4. FPS pill replaces the old floating menu button (tap opens the menu) + Send Key in Recommended tab
         self.assertIn("fn default_floating_pos() -> [f32; 2] {\n    [0.02, 0.03]\n}", layout)
-        self.assertIn("let total_dots_w = dot_sz * 3.0 + dot_gap * 2.0;", touch_ui)
+        self.assertIn("pub fn fps_pill_rect(", touch_ui)
+        self.assertIn("pub fps_hud_on: bool,", layout)
         self.assertIn('"Send Key (Keyboard / Mouse / Action)"', touch_ui)
 
         # 5. Homepage shows selected Renderer mode and downloaded version Changelogs

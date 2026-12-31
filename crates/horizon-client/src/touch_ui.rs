@@ -4,7 +4,7 @@ use crate::{
     osk::{Keyboard, Output},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     time::{Duration, Instant},
 };
@@ -62,6 +62,13 @@ pub struct TouchUi {
     pub open_anim: Cell<f32>,
     pub tab_anim: Cell<f32>,
     pub last_anim_tick: Cell<Option<Instant>>,
+    fps_last: Cell<Option<Instant>>,
+    fps_acc: Cell<f32>,
+    fps_frames: Cell<u32>,
+    fps_cur: Cell<f32>,
+    fps_low: Cell<f32>,
+    fps_dts: RefCell<Vec<f32>>,
+    fps_bars: RefCell<Vec<f32>>,
     mouse_buttons: BTreeMap<u64, bool>,
     latched_modifiers: std::collections::HashSet<KeyCode>,
     relative: Option<RelativeTouch>,
@@ -105,6 +112,13 @@ impl Default for TouchUi {
             open_anim: Cell::new(0.0),
             tab_anim: Cell::new(1.0),
             last_anim_tick: Cell::new(None),
+            fps_last: Cell::new(None),
+            fps_acc: Cell::new(0.0),
+            fps_frames: Cell::new(0),
+            fps_cur: Cell::new(0.0),
+            fps_low: Cell::new(0.0),
+            fps_dts: RefCell::new(Vec::new()),
+            fps_bars: RefCell::new(Vec::new()),
             mouse_buttons: BTreeMap::new(),
             latched_modifiers: std::collections::HashSet::new(),
             relative: None,
@@ -1761,6 +1775,72 @@ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) 
 }
 
 impl TouchUi {
+    /// Updates the FPS estimate; called once per drawn frame.
+    fn fps_tick(&self) {
+        let now = Instant::now();
+        let Some(prev) = self.fps_last.replace(Some(now)) else {
+            return;
+        };
+        let dt = now.duration_since(prev).as_secs_f32();
+        if !(0.0001..1.0).contains(&dt) {
+            return;
+        }
+        {
+            let mut dts = self.fps_dts.borrow_mut();
+            dts.push(dt);
+            if dts.len() > 240 {
+                dts.remove(0);
+            }
+        }
+        self.fps_frames.set(self.fps_frames.get() + 1);
+        self.fps_acc.set(self.fps_acc.get() + dt);
+        if self.fps_acc.get() >= 0.25 {
+            let cur = self.fps_frames.get() as f32 / self.fps_acc.get();
+            self.fps_cur.set(cur);
+            self.fps_frames.set(0);
+            self.fps_acc.set(0.0);
+            {
+                let mut bars = self.fps_bars.borrow_mut();
+                bars.push(cur);
+                if bars.len() > 30 {
+                    bars.remove(0);
+                }
+            }
+            let mut sorted = self.fps_dts.borrow().clone();
+            sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+            let n = (sorted.len() / 100).max(1).min(sorted.len());
+            if n > 0 {
+                let avg: f32 = sorted[..n].iter().sum::<f32>() / n as f32;
+                if avg > 0.0 {
+                    self.fps_low.set(1.0 / avg);
+                }
+            }
+        }
+    }
+
+    /// Size and position of the FPS pill that also opens the menu.
+    pub fn fps_pill_rect(w: f32, h: f32, settings: &crate::touch::Settings) -> [f32; 4] {
+        let (pw, ph) = if !settings.fps_hud_on {
+            (38.0, 38.0)
+        } else if settings.fps_hud_style == 0 {
+            (96.0, 32.0)
+        } else {
+            (132.0, 50.0)
+        };
+        let m = 8.0;
+        let x = if settings.fps_hud_corner == 0 || settings.fps_hud_corner == 2 {
+            m
+        } else {
+            (w - pw - m).max(m)
+        };
+        let y = if settings.fps_hud_corner < 2 {
+            m
+        } else {
+            (h - ph - m).max(m)
+        };
+        [x, y, pw, ph]
+    }
+
     fn step_animations(&self) -> (f32, f32) {
         let open_target = if self.floating_menu { 1.0 } else { 0.0 };
         if crate::ui_theme::motion::game_animations_disabled()
@@ -1819,31 +1899,15 @@ impl TouchUi {
             p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
         };
 
-        let (btn_w, btn_h) = if settings.control_style == ControlStyle::Mcpe {
-            (44.0, 36.0)
-        } else {
-            (48.0, 42.0)
-        };
-        let max_btn_x = (w - btn_w - 4.0).max(4.0);
-        let max_btn_y = (h - btn_h - 4.0).max(4.0);
-        let btn_x = (settings.floating_menu_pos[0] * w).clamp(4.0, max_btn_x);
-        let btn_y = (settings.floating_menu_pos[1] * h).clamp(4.0, max_btn_y);
-        let btn_rect = [btn_x, btn_y, btn_w, btn_h];
+        let btn_rect = Self::fps_pill_rect(w, h, settings);
+        let (btn_x, btn_y) = (btn_rect[0], btn_rect[1]);
 
         if let Some((drag_id, offset, mut moved)) = self.floating_drag {
             if drag_id == id {
                 match phase {
                     TouchPhase::Moved => {
-                        let nx = (p[0] - offset[0]).clamp(4.0, max_btn_x);
-                        let ny = (p[1] - offset[1]).clamp(4.0, max_btn_y);
-                        if (nx - btn_x).hypot(ny - btn_y) > 4.0 {
+                        if (p[0] - offset[0] - btn_x).hypot(p[1] - offset[1] - btn_y) > 24.0 {
                             moved = true;
-                        }
-                        if moved {
-                            settings.floating_menu_pos = [
-                                (nx / w.max(1.0)).clamp(0.005, (max_btn_x / w.max(1.0)).clamp(0.005, 0.96)),
-                                (ny / h.max(1.0)).clamp(0.005, (max_btn_y / h.max(1.0)).clamp(0.005, 0.94)),
-                            ];
                         }
                         self.floating_drag = Some((drag_id, offset, moved));
                         return Some(InGameMenuAction::Close);
@@ -1880,7 +1944,7 @@ impl TouchUi {
             }
         }
 
-        if phase == TouchPhase::Started && !self.expanded && inside(btn_rect) {
+        if phase == TouchPhase::Started && inside(btn_rect) {
             self.floating_drag = Some((id, [p[0] - btn_x, p[1] - btn_y], false));
             return Some(InGameMenuAction::Close);
         }
@@ -2717,6 +2781,21 @@ impl TouchUi {
                     self.floating_menu = false;
                     return Some(InGameMenuAction::OpenLogs);
                 }
+                if inside([cx, body_y + 352.0, cw, 46.0]) {
+                    settings.fps_hud_on = !settings.fps_hud_on;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::Close);
+                }
+                if inside([cx, body_y + 406.0, cw, 46.0]) {
+                    settings.fps_hud_style = 1 - settings.fps_hud_style.min(1);
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::Close);
+                }
+                if inside([cx, body_y + 460.0, cw, 46.0]) {
+                    settings.fps_hud_corner = (settings.fps_hud_corner + 1) % 4;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::Close);
+                }
             }
         }
 
@@ -2735,9 +2814,6 @@ impl TouchUi {
         use crate::touch::ControlStyle;
         use crate::ui_theme::{Face, Icon, Ui, color};
         let hud_scale = crate::touch::current_hud_opacity_scale();
-        if hud_scale <= 0.001 && !self.floating_menu {
-            return;
-        }
         let mut ui = Ui::mobile(a, b, (0.0, 0.0));
         let (w, h) = (ui.w, ui.h);
         let (open_t, tab_t) = self.step_animations();
@@ -2757,118 +2833,106 @@ impl TouchUi {
         let muted_c = theme.text_muted;
         let danger_c = theme.danger;
 
-        let bubble_alpha = if self.floating_menu {
-            1.0
-        } else {
-            hud_scale.clamp(0.0, 1.0)
-        };
-
-        // Draw moveable Floating Menu Button (MCPE 42x42dp stone-bevel H button OR GoyControl 48x42dp '=' pill)
-        if !self.expanded && bubble_alpha > 0.001 {
-            if settings.control_style == ControlStyle::Mcpe {
-                let btn_w = 44.0;
-                let btn_h = 36.0;
-                let btn_x =
-                    (settings.floating_menu_pos[0] * w).clamp(4.0, (w - btn_w - 4.0).max(4.0));
-                let btn_y =
-                    (settings.floating_menu_pos[1] * h).clamp(4.0, (h - btn_h - 4.0).max(4.0));
-                let scale_rgba = |r: u8, g: u8, bl: u8, al: u8| -> u32 {
-                    rgba(r, g, bl, (f32::from(al) * bubble_alpha).round() as u8)
-                };
-                // Authentic MCPE top-bar '...' button plate (stone-slate 3D bevel, draggable & screen-clamped)
-                ui.rounded(
-                    btn_x + 1.5,
-                    btn_y + 2.0,
-                    btn_w,
-                    btn_h,
-                    3.0,
-                    scale_rgba(0, 0, 0, 120),
-                );
-                ui.rounded(btn_x, btn_y, btn_w, btn_h, 3.0, scale_rgba(18, 20, 24, 230));
-                let body_col = if self.floating_menu {
-                    scale_rgba(88, 130, 72, 230)
-                } else {
-                    scale_rgba(116, 118, 124, 210)
-                };
-                ui.rounded(
-                    btn_x + 2.0,
-                    btn_y + 2.0,
-                    btn_w - 4.0,
-                    btn_h - 4.0,
-                    2.0,
-                    body_col,
-                );
-                let hi_bevel = scale_rgba(198, 202, 210, 215);
-                let lo_bevel = scale_rgba(48, 50, 56, 225);
-                ui.fill(btn_x + 2.0, btn_y + 2.0, btn_w - 4.0, 2.0, hi_bevel);
-                ui.fill(btn_x + 2.0, btn_y + 4.0, 2.0, btn_h - 6.0, hi_bevel);
-                ui.fill(btn_x + 2.0, btn_y + btn_h - 4.0, btn_w - 4.0, 2.0, lo_bevel);
-                ui.fill(btn_x + btn_w - 4.0, btn_y + 4.0, 2.0, btn_h - 6.0, lo_bevel);
-                // Three crisp MCPE '...' pixel squares with classic 1px drop shadow
-                let dot_sz = 4.5;
-                let dot_gap = 4.5;
-                let total_dots_w = dot_sz * 3.0 + dot_gap * 2.0;
-                let start_dx = btn_x + (btn_w - total_dots_w) * 0.5;
-                let dot_y = btn_y + (btn_h - dot_sz) * 0.5;
-                let dot_fg = scale_rgba(248, 249, 252, 250);
-                let dot_sh = scale_rgba(24, 26, 32, 220);
-                for di in 0..3 {
-                    let dx_i = start_dx + di as f32 * (dot_sz + dot_gap);
-                    ui.fill(dx_i + 1.0, dot_y + 1.0, dot_sz, dot_sz, dot_sh);
-                    ui.fill(dx_i, dot_y, dot_sz, dot_sz, dot_fg);
-                }
+        // FPS pill (top corner): always visible, tapping it opens the LumiNyx menu.
+        self.fps_tick();
+        {
+            let pill_alpha = if self.floating_menu {
+                1.0
             } else {
-                let btn_w = 48.0;
-                let btn_h = 42.0;
-                let btn_x =
-                    (settings.floating_menu_pos[0] * w).clamp(6.0, (w - btn_w - 6.0).max(6.0));
-                let btn_y =
-                    (settings.floating_menu_pos[1] * h).clamp(4.0, (h - btn_h - 4.0).max(4.0));
-                ui.rounded(
-                    btn_x + 1.5,
-                    btn_y + 3.0,
-                    btn_w,
-                    btn_h,
-                    14.0,
-                    rgba(0, 0, 0, (135.0 * bubble_alpha).round() as u8),
+                hud_scale.clamp(0.55, 1.0)
+            };
+            let [px, py, pw, ph] = Self::fps_pill_rect(w, h, settings);
+            let a8 = |v: f32| (v * pill_alpha).round().clamp(0.0, 255.0) as u8;
+            let fps = self.fps_cur.get();
+            let fps_col = if fps >= 50.0 {
+                rgba(124, 240, 168, a8(255.0))
+            } else if fps >= 30.0 {
+                rgba(255, 211, 107, a8(255.0))
+            } else if fps > 0.0 {
+                rgba(255, 123, 143, a8(255.0))
+            } else {
+                color::with_alpha(muted_c, pill_alpha)
+            };
+            let ring = color::with_alpha(accent, pill_alpha);
+            let radius = if settings.fps_hud_on && settings.fps_hud_style == 1 {
+                14.0
+            } else {
+                ph * 0.5
+            };
+            ui.rounded(px, py, pw, ph, radius, rgba(13, 10, 28, a8(178.0)));
+            ui.stroke_rounded(
+                px,
+                py,
+                pw,
+                ph,
+                radius,
+                1.2,
+                if self.floating_menu {
+                    ring
+                } else {
+                    rgba(201, 167, 255, a8(115.0))
+                },
+            );
+            // LN mark
+            let logo = 22.0;
+            let (lx, ly) = if settings.fps_hud_on && settings.fps_hud_style == 1 {
+                (px + 8.0, py + 6.0)
+            } else {
+                (px + (pw - logo) * 0.5, py + (ph - logo) * 0.5)
+            };
+            ui.stroke_rounded(lx, ly, logo, logo, logo * 0.5, 2.0, ring);
+            ui.centered_fit(
+                Face::SemiBold,
+                9.0,
+                [lx, ly, logo, logo],
+                color::with_alpha(accent, pill_alpha),
+                "LN",
+            );
+            if settings.fps_hud_on {
+                let num = format!("{}", fps.round() as i32);
+                let num_x = px + 36.0;
+                let (num_y, num_size) = if settings.fps_hud_style == 1 {
+                    (py + 3.0, 18.0)
+                } else {
+                    (py + 5.0, 17.0)
+                };
+                let nw = ui.text(Face::SemiBold, num_size, num_x, num_y, fps_col, &num);
+                ui.text(
+                    Face::SemiBold,
+                    9.5,
+                    num_x + nw + 4.0,
+                    num_y + 7.0,
+                    color::with_alpha(muted_c, pill_alpha),
+                    "FPS",
                 );
-                ui.rounded(
-                    btn_x,
-                    btn_y,
-                    btn_w,
-                    btn_h,
-                    14.0,
-                    color::with_alpha(
-                        if self.floating_menu { accent } else { card_bg },
-                        bubble_alpha,
-                    ),
-                );
-                ui.stroke_rounded(
-                    btn_x,
-                    btn_y,
-                    btn_w,
-                    btn_h,
-                    14.0,
-                    1.6,
-                    color::with_alpha(
-                        if self.floating_menu { text_c } else { accent },
-                        bubble_alpha,
-                    ),
-                );
-                ui.icon(
-                    Icon::MenuEquals,
-                    btn_x + (btn_w - 22.0) * 0.5,
-                    btn_y + (btn_h - 22.0) * 0.5,
-                    22.0,
-                    color::with_alpha(
-                        if self.floating_menu {
-                            accent_fg
+                if settings.fps_hud_style == 1 {
+                    let low = format!("low {}", self.fps_low.get().round() as i32);
+                    let lw = ui.measure(Face::Regular, 8.5, &low);
+                    ui.text(
+                        Face::Regular,
+                        8.5,
+                        px + pw - lw - 9.0,
+                        py + 10.0,
+                        color::with_alpha(muted_c, pill_alpha),
+                        &low,
+                    );
+                    let bars = self.fps_bars.borrow();
+                    let top = bars.iter().copied().fold(60.0_f32, f32::max);
+                    let bx = px + 6.0;
+                    let by = py + 29.0;
+                    let bh = 15.0;
+                    for (k, v) in bars.iter().enumerate() {
+                        let hh = (v / top).clamp(0.05, 1.0) * bh;
+                        let c = if *v >= 50.0 {
+                            rgba(124, 240, 168, a8(210.0))
+                        } else if *v >= 30.0 {
+                            rgba(255, 211, 107, a8(210.0))
                         } else {
-                            accent_hi
-                        },
-                        bubble_alpha,
-                    ),
-                );
+                            rgba(255, 123, 143, a8(210.0))
+                        };
+                        ui.fill(bx + k as f32 * 4.0, by + bh - hh, 3.0, hh, c);
+                    }
+                }
             }
         }
 
@@ -2980,7 +3044,7 @@ impl TouchUi {
             1 => 368.0,
             2 => 410.0,
             3 => 242.0,
-            _ => 340.0,
+            _ => 510.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
         self.hub_max_scroll.set(max_scroll);
@@ -3905,6 +3969,47 @@ impl TouchUi {
                     [cx + half + 10.0, sys_y, half, 38.0],
                     text_c,
                     "Open Logs",
+                );
+                ui.text(
+                    Face::SemiBold,
+                    10.0,
+                    cx,
+                    body_y + 336.0,
+                    muted_c,
+                    "TAMPILAN FPS",
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 352.0,
+                    "Tampilkan FPS",
+                    "Mati = hanya logo LN, ketuk untuk buka menu",
+                    Some(settings.fps_hud_on),
+                    None,
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 406.0,
+                    "Gaya FPS",
+                    "Ringkas = angka saja, Lengkap = grafik + 1% low",
+                    None,
+                    Some(if settings.fps_hud_style == 0 {
+                        "Ringkas"
+                    } else {
+                        "Lengkap"
+                    }),
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 460.0,
+                    "Posisi FPS",
+                    "Pojok layar tempat pil FPS berada",
+                    None,
+                    Some(match settings.fps_hud_corner {
+                        0 => "Kiri atas",
+                        1 => "Kanan atas",
+                        2 => "Kiri bawah",
+                        _ => "Kanan bawah",
+                    }),
                 );
             }
         }

@@ -5230,48 +5230,36 @@ impl Launcher {
             SettingsCategory::Overview => SettingsCategory::Video,
             other => other,
         };
-        let rail = [
-            (Icon::Monitor, SettingsCategory::Video),
-            (Icon::Gear, SettingsCategory::Launcher),
-            (Icon::Gamepad, SettingsCategory::Controls),
-            (Icon::Flask, SettingsCategory::Experimental),
-            (Icon::Terminal, SettingsCategory::Diagnostics),
-            (Icon::MicrosoftGrid, SettingsCategory::Account),
+        // Category pills across the top (LumiNyx look), card content below.
+        let pills = [
+            (loc("Video", "Video"), SettingsCategory::Video),
+            (loc("Launcher", "Launcher"), SettingsCategory::Launcher),
+            (loc("Controls", "Kontrol"), SettingsCategory::Controls),
+            (loc("Experimental", "Eksperimen"), SettingsCategory::Experimental),
+            (loc("Diagnostics", "Diagnosa"), SettingsCategory::Diagnostics),
+            (loc("Account", "Akun"), SettingsCategory::Account),
         ];
-        let rail_top = 48.0;
-        let rail_gap = 5.0;
-        let rail_size = ((h - rail_top - rail_gap * 5.0) / 6.0).clamp(28.0, 36.0);
-        for (i, (icon, target)) in rail.into_iter().enumerate() {
-            let y = rail_top + i as f32 * (rail_size + rail_gap);
-            let rect = [12.0, y, rail_size, rail_size];
+        let pill_y = 44.0 + slide_y;
+        let pill_gap = 6.0;
+        let pill_w = ((ui.w - 24.0 - pill_gap * 5.0) / 6.0).max(40.0);
+        for (i, (label, target)) in pills.into_iter().enumerate() {
             let active = cat == target
                 || (cat == SettingsCategory::Theme && target == SettingsCategory::Launcher);
-            ui.rounded(
-                12.0,
-                y,
-                rail_size,
-                rail_size,
-                12.0,
-                if active { my3_accent() } else { my3_surface() },
+            button(
+                ui,
+                &mut self.targets,
+                [12.0 + i as f32 * (pill_w + pill_gap), pill_y, pill_w, 30.0],
+                &label,
+                Action::SettingsCat(target),
+                active,
             );
-            if !active {
-                ui.stroke_rounded(12.0, y, rail_size, rail_size, 12.0, 1.0, my3_border());
-            }
-            ui.icon(
-                icon,
-                12.0 + (rail_size - 17.0) * 0.5,
-                y + (rail_size - 17.0) * 0.5,
-                17.0,
-                if active { my3_on_accent() } else { my3_accent() },
-            );
-            self.targets.push((rect, Action::SettingsCat(target)));
         }
-        let content_x = 12.0 + rail_size + 12.0;
+        let content_x = 12.0;
         let content_w = (ui.w - content_x - 12.0).max(160.0);
         let compact = content_w < 430.0;
 
         // Sub-category Header Bar with hierarchical Back button
-        let header_y = 46.0 + slide_y;
+        let header_y = 82.0 + slide_y;
         // Only the theme editor is nested; it returns to Launcher settings.
         let title_x = if cat == SettingsCategory::Theme {
             button(
@@ -5306,7 +5294,7 @@ impl Launcher {
             SettingsCategory::Video | SettingsCategory::Experimental
         );
         if has_perf_strip {
-            let strip_y = 74.0 + slide_y;
+            let strip_y = 110.0 + slide_y;
             let strip_h = 30.0;
             let gap = 8.0;
             let c_ref = &self.catalog.config;
@@ -5348,7 +5336,7 @@ impl Launcher {
                 );
             }
         }
-        let list_top = (if has_perf_strip { 110.0 } else { 76.0 }) + slide_y;
+        let list_top = (if has_perf_strip { 146.0 } else { 112.0 }) + slide_y;
         let list_bottom = h - 2.0;
         let card_h = 64.0;
         let step_y = 72.0;

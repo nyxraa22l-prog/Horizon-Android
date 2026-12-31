@@ -236,6 +236,12 @@ impl JoystickStyle {
     }
 }
 
+fn default_fps_style() -> u8 {
+    1
+}
+fn default_fps_corner() -> u8 {
+    1
+}
 fn default_true() -> bool {
     true
 }
@@ -513,6 +519,15 @@ pub struct Settings {
     pub floating_menu_pos: [f32; 2],
     #[serde(default)]
     pub snap_to_grid: bool,
+    /// FPS pill (always shown; opens the menu when tapped). `fps_hud_on` false = only the LN logo.
+    #[serde(default = "default_true")]
+    pub fps_hud_on: bool,
+    /// 0 = compact, 1 = full (graph + 1% low).
+    #[serde(default = "default_fps_style")]
+    pub fps_hud_style: u8,
+    /// 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
+    #[serde(default = "default_fps_corner")]
+    pub fps_hud_corner: u8,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
     #[serde(default)]
     pub control_labels: [String; 14],
@@ -646,6 +661,9 @@ impl Default for Settings {
             joystick_style: JoystickStyle::default(),
             floating_menu_pos: default_floating_pos(),
             snap_to_grid: false,
+            fps_hud_on: true,
+            fps_hud_style: 1,
+            fps_hud_corner: 1,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
         }
@@ -930,6 +948,8 @@ impl Settings {
             self.preset_name = self.preset_id.clone();
         }
         self.joystick_style.sanitize();
+        self.fps_hud_style = self.fps_hud_style.min(1);
+        self.fps_hud_corner = self.fps_hud_corner.min(3);
         for (i, v) in self.floating_menu_pos.iter_mut().enumerate() {
             let def = default_floating_pos()[i];
             *v = if v.is_finite() {
