@@ -239,6 +239,9 @@ impl JoystickStyle {
 fn default_fps_style() -> u8 {
     1
 }
+fn default_fps_size() -> u8 {
+    1
+}
 fn default_true() -> bool {
     true
 }
@@ -525,6 +528,9 @@ pub struct Settings {
     /// 0 top-left (default), 1 top-right, 2 bottom-left, 3 bottom-right.
     #[serde(default)]
     pub fps_hud_spot: u8,
+    /// 0 small, 1 medium (default), 2 large.
+    #[serde(default = "default_fps_size")]
+    pub fps_hud_size: u8,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
     #[serde(default)]
     pub control_labels: [String; 14],
@@ -661,6 +667,7 @@ impl Default for Settings {
             fps_hud_on: true,
             fps_hud_style: 1,
             fps_hud_spot: 0,
+            fps_hud_size: 1,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
         }
@@ -962,6 +969,7 @@ impl Settings {
         self.joystick_style.sanitize();
         self.fps_hud_style = self.fps_hud_style.min(1);
         self.fps_hud_spot = self.fps_hud_spot.min(3);
+        self.fps_hud_size = self.fps_hud_size.min(2);
         for (i, v) in self.floating_menu_pos.iter_mut().enumerate() {
             let def = default_floating_pos()[i];
             *v = if v.is_finite() {

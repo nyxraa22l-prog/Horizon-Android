@@ -1630,9 +1630,11 @@ impl Loading {
                 )
             {
                 match hub_act {
-                    InGameMenuAction::Close => {}
-                    InGameMenuAction::ToggleMod(i) => {
-                        self.settings.mods.toggle(i);
+                    InGameMenuAction::Close => {
+                        self.settings.touch = self.menu.controls.settings.clone();
+                    }
+                    InGameMenuAction::ToggleMod(id, native) => {
+                        self.settings.mods.toggle_id(&id, native);
                         self.menu_option_events(vec![Event::Changed]);
                     }
                     InGameMenuAction::ForceKill => {

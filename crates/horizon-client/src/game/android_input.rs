@@ -816,10 +816,13 @@ impl Game<'_> {
                 self.android_touch_haptic(12);
             }
             match menu_act {
-                InGameMenuAction::Close => {}
-                InGameMenuAction::ToggleMod(i) => {
+                InGameMenuAction::Close => {
+                    // FPS pill options changed: keep the main copy in step.
                     self.settings.touch = self.pad.touch.settings.clone();
-                    self.settings.mods.toggle(i);
+                }
+                InGameMenuAction::ToggleMod(id, native) => {
+                    self.settings.touch = self.pad.touch.settings.clone();
+                    self.settings.mods.toggle_id(&id, native);
                     let _ = self.handle_option_events(vec![horizon_client::options_ui::Event::Changed]);
                 }
                 InGameMenuAction::OpenControlEditor => {

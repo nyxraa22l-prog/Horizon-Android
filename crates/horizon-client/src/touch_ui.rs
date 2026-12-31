@@ -21,7 +21,8 @@ pub struct PresetDialogState {
 }
 
 /// One mod of the menu's Mod tab: its index in `ModList::installed`, its title and whether it is on.
-pub type ModRow = (usize, String, bool);
+/// One Mod-tab row: the mod's id, its title, whether it is on, and whether it is a native mod.
+pub type ModRow = (String, String, bool, bool);
 
 /// Order of the hub's tabs, left to right (5 is the Mod tab).
 const HUB_TAB_ORDER: [u8; 6] = [5, 0, 1, 2, 3, 4];
@@ -70,7 +71,7 @@ pub struct TouchUi {
     pub last_anim_tick: Cell<Option<Instant>>,
     fps_last: Cell<Option<Instant>>,
     /// Ids of the mods the Mod tab has shown: they stay listed after being switched off.
-    mod_keep: RefCell<std::collections::BTreeSet<String>>,
+    mod_keep: RefCell<std::collections::BTreeMap<String, (String, bool)>>,
     fps_acc: Cell<f32>,
     fps_frames: Cell<u32>,
     fps_cur: Cell<f32>,
@@ -121,7 +122,7 @@ impl Default for TouchUi {
             tab_anim: Cell::new(1.0),
             last_anim_tick: Cell::new(None),
             fps_last: Cell::new(None),
-            mod_keep: RefCell::new(std::collections::BTreeSet::new()),
+            mod_keep: RefCell::new(std::collections::BTreeMap::new()),
             fps_acc: Cell::new(0.0),
             fps_frames: Cell::new(0),
             fps_cur: Cell::new(0.0),
@@ -194,8 +195,8 @@ pub enum InGameMenuAction {
     ToggleGameAnimations,
     /// Send a custom keyboard key, mouse button/scroll, or gameplay action token immediately.
     SendCustomInput(String),
-    /// Turn mod number `i` (an index of `ModList::installed`) on or off right now.
-    ToggleMod(usize),
+    /// Turn the mod with this id (and whether it is native) on or off right now.
+    ToggleMod(String, bool),
 }
 
 fn key_code_to_char(code: KeyCode) -> Option<char> {
@@ -1809,20 +1810,21 @@ impl TouchUi {
     /// after it is switched off, so it can be switched on again.
     pub fn mod_rows(&self, list: &crate::mod_list::ModList) -> Vec<ModRow> {
         let mut keep = self.mod_keep.borrow_mut();
-        let mut rows = Vec::new();
         for (i, m) in list.installed.iter().enumerate() {
-            if m.dev {
+            if m.dev || m.id.is_empty() {
                 continue;
             }
-            let shown = !crate::mod_list::hidden_in_game(&m.id, &list.enabled);
-            if shown {
-                keep.insert(m.id.clone());
+            if !crate::mod_list::hidden_in_game(&m.id, &list.enabled) {
+                keep.insert(m.id.clone(), (m.title.clone(), m.native.is_some()));
             }
-            if shown || keep.contains(&m.id) {
-                rows.push((i, m.title.clone(), list.is_on(i)));
-            }
+            let _ = i;
         }
-        rows
+        // Shown before? It stays, even when the game's own list no longer has it.
+        keep.iter()
+            .map(|(id, (title, native))| {
+                (id.clone(), title.clone(), list.is_on_id(id, *native), *native)
+            })
+            .collect()
     }
 
     /// Scrolls the open menu by `dy` dp (the mouse wheel).
@@ -1873,14 +1875,24 @@ impl TouchUi {
         }
     }
 
+    /// The FPS pill's size factor: small, medium (default) or large.
+    pub fn fps_scale(settings: &crate::touch::Settings) -> f32 {
+        match settings.fps_hud_size {
+            0 => 0.8,
+            2 => 1.25,
+            _ => 1.0,
+        }
+    }
+
     /// Size and position of the FPS pill that also opens the menu.
     pub fn fps_pill_rect(w: f32, h: f32, settings: &crate::touch::Settings) -> [f32; 4] {
+        let k = Self::fps_scale(settings);
         let (pw, ph) = if !settings.fps_hud_on {
-            (40.0, 40.0)
+            (40.0 * k, 40.0 * k)
         } else if settings.fps_hud_style == 0 {
-            (108.0, 40.0)
+            (122.0 * k, 40.0 * k)
         } else {
-            (140.0, 48.0)
+            (158.0 * k, 48.0 * k)
         };
         let m = 8.0;
         let x = if settings.fps_hud_spot == 0 || settings.fps_hud_spot == 2 {
@@ -2790,10 +2802,10 @@ impl TouchUi {
             }
             5 => {
                 // Mod tab: one switch per mod.
-                for (slot, (index, _, _)) in mods.iter().enumerate() {
+                for (slot, (id, _, _, native)) in mods.iter().enumerate() {
                     let ry = body_y + 40.0 + slot as f32 * 54.0;
                     if inside([cx, ry, cw, 46.0]) {
-                        return Some(InGameMenuAction::ToggleMod(*index));
+                        return Some(InGameMenuAction::ToggleMod(id.clone(), *native));
                     }
                 }
             }
@@ -2858,6 +2870,11 @@ impl TouchUi {
                 }
                 if inside([cx, body_y + 460.0, cw, 46.0]) {
                     settings.fps_hud_spot = (settings.fps_hud_spot + 1) % 4;
+                    let _ = settings.save();
+                    return Some(InGameMenuAction::Close);
+                }
+                if inside([cx, body_y + 514.0, cw, 46.0]) {
+                    settings.fps_hud_size = (settings.fps_hud_size + 1) % 3;
                     let _ = settings.save();
                     return Some(InGameMenuAction::Close);
                 }
@@ -2938,9 +2955,10 @@ impl TouchUi {
             // LN mark with a comet circling it.
             static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
             let clock = CLOCK.get_or_init(Instant::now).elapsed().as_secs_f32();
-            let logo = 30.0;
+            let k = Self::fps_scale(settings);
+            let logo = 30.0 * k;
             let (lx, ly) = if settings.fps_hud_on {
-                (px + 7.0, py + (if full { 5.0 } else { (ph - logo) * 0.5 }))
+                (px + 7.0 * k, py + (if full { 5.0 * k } else { (ph - logo) * 0.5 }))
             } else {
                 (px + (pw - logo) * 0.5, py + (ph - logo) * 0.5)
             };
@@ -2955,7 +2973,7 @@ impl TouchUi {
                 ui.stroke_rounded(lx, ly, logo, logo, logo * 0.5, 2.0, color::with_alpha(accent, pill_alpha));
                 ui.centered_fit(
                     Face::SemiBold,
-                    9.0,
+                    9.0 * k,
                     [lx, ly, logo, logo],
                     color::with_alpha(accent, pill_alpha),
                     "LN",
@@ -2963,38 +2981,38 @@ impl TouchUi {
             }
             if settings.fps_hud_on {
                 // A thin divider, then the number, "FPS" and (full style) 1% low and the graph.
-                let div_x = px + 44.0;
+                let div_x = px + 44.0 * k;
                 ui.fill(
                     div_x,
-                    py + 9.0,
+                    py + 9.0 * k,
                     1.0,
-                    ph - 18.0,
+                    ph - 18.0 * k,
                     rgba(201, 167, 255, a8(80.0)),
                 );
                 let num = format!("{}", fps.round() as i32);
-                let num_x = div_x + 9.0;
+                let num_x = div_x + 9.0 * k;
                 let (num_y, num_size) = if full {
-                    (py + 3.0, 18.0)
+                    (py + 3.0 * k, 18.0 * k)
                 } else {
-                    (py + 8.0, 18.0)
+                    (py + 8.0 * k, 18.0 * k)
                 };
                 let nw = ui.text(Face::SemiBold, num_size, num_x, num_y, fps_col, &num);
                 ui.text(
                     Face::SemiBold,
-                    9.5,
-                    num_x + nw + 4.0,
-                    num_y + 7.0,
+                    9.5 * k,
+                    num_x + nw + 4.0 * k,
+                    num_y + 7.0 * k,
                     color::with_alpha(muted_c, pill_alpha),
                     "FPS",
                 );
                 if full {
                     let low = format!("low {}", self.fps_low.get().round() as i32);
-                    let lw = ui.measure(Face::Regular, 8.5, &low);
+                    let lw = ui.measure(Face::Regular, 8.5 * k, &low);
                     ui.text(
                         Face::Regular,
-                        8.5,
-                        px + pw - lw - 9.0,
-                        py + 9.0,
+                        8.5 * k,
+                        px + pw - lw - 9.0 * k,
+                        py + 9.0 * k,
                         color::with_alpha(muted_c, pill_alpha),
                         &low,
                     );
@@ -3002,10 +3020,10 @@ impl TouchUi {
                     let shown = bars.len().saturating_sub(21);
                     let bars = &bars[shown..];
                     let top = bars.iter().copied().fold(60.0_f32, f32::max);
-                    let bx = div_x + 9.0;
-                    let by = py + 27.0;
-                    let bh = 15.0;
-                    for (k, v) in bars.iter().enumerate() {
+                    let bx = div_x + 9.0 * k;
+                    let by = py + 27.0 * k;
+                    let bh = 15.0 * k;
+                    for (i, v) in bars.iter().enumerate() {
                         let hh = (v / top).clamp(0.05, 1.0) * bh;
                         let c = if *v >= 50.0 {
                             rgba(124, 240, 168, a8(210.0))
@@ -3014,7 +3032,7 @@ impl TouchUi {
                         } else {
                             rgba(255, 123, 143, a8(210.0))
                         };
-                        ui.fill(bx + k as f32 * 4.0, by + bh - hh, 3.0, hh, c);
+                        ui.fill(bx + i as f32 * 4.0 * k, by + bh - hh, 3.0 * k, hh, c);
                     }
                 }
             }
@@ -3131,7 +3149,7 @@ impl TouchUi {
             2 => 410.0,
             3 => 242.0,
             5 => (mods.len() as f32 * 54.0 + 60.0).max(120.0),
-            _ => 510.0,
+            _ => 564.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
         self.hub_max_scroll.set(max_scroll);
@@ -3953,7 +3971,7 @@ impl TouchUi {
                         "Belum ada mod yang dimuat. Masuk ke dunia, atau unduh dulu di halaman Mod launcher.",
                     );
                 }
-                for (slot, (_, title, on)) in mods.iter().enumerate() {
+                for (slot, (_, title, on, _)) in mods.iter().enumerate() {
                     let ry = body_y + 40.0 + slot as f32 * 54.0;
                     draw_toggle_row(&mut ui, ry, title, "Ketuk untuk nyala/mati", Some(*on), None);
                 }
@@ -4113,6 +4131,18 @@ impl TouchUi {
                         1 => "Kanan atas",
                         2 => "Kiri bawah",
                         _ => "Kanan bawah",
+                    }),
+                );
+                draw_toggle_row(
+                    &mut ui,
+                    body_y + 514.0,
+                    "Ukuran FPS",
+                    "Besar pil FPS di layar",
+                    None,
+                    Some(match settings.fps_hud_size {
+                        0 => "Kecil",
+                        2 => "Besar",
+                        _ => "Sedang",
                     }),
                 );
             }

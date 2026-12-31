@@ -263,6 +263,31 @@ impl ModList {
         }
         let _ = fs::write(path, self.serialize());
     }
+    /// Whether the mod `id` is on, even when the game's list no longer holds it.
+    pub fn is_on_id(&self, id: &str, native: bool) -> bool {
+        if let Some(i) = self.installed.iter().position(|m| m.id == id) {
+            return self.is_on(i);
+        }
+        if native {
+            !self.disabled.contains(id)
+        } else {
+            self.enabled.contains(id)
+        }
+    }
+    /// Turns the mod `id` on or off by its id (see [`ModList::toggle`]).
+    pub fn toggle_id(&mut self, id: &str, native: bool) {
+        if native {
+            if self.disabled.remove(id) {
+                self.enabled.insert(id.to_string());
+            } else {
+                self.enabled.remove(id);
+                self.disabled.insert(id.to_string());
+            }
+        } else if !self.enabled.remove(id) {
+            self.enabled.insert(id.to_string());
+        }
+        sync_live_state(&self.enabled, &self.disabled);
+    }
     pub fn is_on(&self, i: usize) -> bool {
         self.installed.get(i).is_some_and(|m| {
             m.dev
