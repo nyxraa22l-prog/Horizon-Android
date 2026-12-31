@@ -4034,6 +4034,9 @@ impl Game<'_> {
                         .iter()
                         .find(|c| name(c.clock) == Some(wanted.as_str()))
                         .or_else(|| tracked.and_then(|id| p.clocks.iter().find(|c| c.clock == id)))
+                        // A server behind Via may send names this client does not know:
+                        // a packet with one clock is the level's own.
+                        .or_else(|| if p.clocks.len() == 1 { p.clocks.first() } else { None })
                         .cloned()
                 };
                 if let Some(c) = clock {

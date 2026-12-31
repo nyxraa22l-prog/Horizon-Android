@@ -63,6 +63,10 @@ fn renders(id: u8) -> bool {
 }
 
 impl RemoteTextDisplay {
+    /// Where the display is now, for a player that sits on it.
+    pub fn here(&self) -> [f64; 3] {
+        self.position.into()
+    }
     pub fn new(shows: Shows, position: [f64; 3], yaw: f32) -> Self {
         Self {
             data: Default::default(),

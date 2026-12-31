@@ -221,6 +221,23 @@ impl Game<'_> {
             self.boats[i] = b;
             // In front of a mob that shares the boat.
             Some(self.player_boat_seat(i))
+        } else if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
+            // Seat plugins: an (invisible) armor stand. The rider sits on its
+            // passenger attachment, less the player's 0.6 vehicle attachment.
+            let height = if a.marker {
+                0.0
+            } else if a.small {
+                0.9875
+            } else {
+                1.975
+            };
+            Some(a.position.add_vector(Vec3::new(0.0, height - 0.6, 0.0)))
+        } else if let Some(i) = self.interactions.get(&(id as i32)) {
+            let top = f64::from(i.height.max(0.0));
+            Some(i.position.add_vector(Vec3::new(0.0, top - 0.6, 0.0)))
+        } else if let Some(d) = self.text_displays.get(&(id as i32)) {
+            let p = d.here();
+            Some(Vec3::new(p[0], p[1] - 0.6, p[2]))
         } else {
             // A minecart: the server moves it, the rider sits in it.
             let cart = self.carts.iter().find(|c| c.id == id).map(|c| {
