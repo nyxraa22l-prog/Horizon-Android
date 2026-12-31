@@ -1547,6 +1547,18 @@ impl Loading {
             }
             return Ok(());
         }
+        // The mouse wheel scrolls the open menu.
+        #[cfg(target_os = "android")]
+        if let WindowEvent::MouseWheel { delta, .. } = &event
+            && self.menu.touch.floating_menu
+        {
+            let dy = match delta {
+                winit::event::MouseScrollDelta::LineDelta(_, y) => *y * 48.0,
+                winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+            };
+            self.menu.touch.scroll_hub(-dy);
+            return Ok(());
+        }
         // A real mouse (OTG) clicking the FPS pill or the open menu acts as a finger.
         #[cfg(target_os = "android")]
         if let WindowEvent::MouseInput {
@@ -1605,6 +1617,7 @@ impl Loading {
                 touch.location.x as f32 / b.scale,
                 touch.location.y as f32 / b.scale,
             ];
+            let hub_mods = self.menu.touch.mod_rows(&self.settings.mods);
             if let Some(gui) = self.gui.as_ref()
                 && let Some(hub_act) = self.menu.touch.floating_menu_touch(
                     &mut b,
@@ -1613,7 +1626,7 @@ impl Loading {
                     touch.phase,
                     p,
                     &mut self.menu.controls.settings,
-                    &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
+                    &hub_mods,
                 )
             {
                 match hub_act {
@@ -2552,15 +2565,11 @@ impl Loading {
                 hud_in_menu,
                 self.menu.touch.virtual_mouse,
             );
+            let hub_rows = self.menu.touch.mod_rows(&self.settings.mods);
             self.menu.touch.draw(batch, &gui.atlas, true);
             self.menu
                 .touch
-                .draw_floating_menu(
-                    batch,
-                    &gui.atlas,
-                    &self.menu.controls.settings,
-                    &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
-                );
+                .draw_floating_menu(batch, &gui.atlas, &self.menu.controls.settings, &hub_rows);
         }
         self.menu
             .frame_graph

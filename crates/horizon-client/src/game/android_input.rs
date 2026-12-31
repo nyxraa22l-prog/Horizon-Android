@@ -795,6 +795,7 @@ impl Game<'_> {
         };
         let mut b = HudBatch::new([size.width, size.height]);
         let p = [t.location.x as f32 / b.scale, t.location.y as f32 / b.scale];
+        let mod_rows = self.pad.touch_ui.mod_rows(&self.settings.mods);
         if !self.pad.touch_ui.owns_relative(t.id)
             && !self.pad.touch_ui.owns_gesture(t.id)
             && let Some(menu_act) = self.pad.touch_ui.floating_menu_touch(
@@ -804,7 +805,7 @@ impl Game<'_> {
                 t.phase,
                 p,
                 &mut self.pad.touch.settings,
-                &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
+                &mod_rows,
             )
         {
             use horizon_client::touch_ui::InGameMenuAction;

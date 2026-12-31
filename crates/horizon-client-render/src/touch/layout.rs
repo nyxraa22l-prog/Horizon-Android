@@ -239,9 +239,6 @@ impl JoystickStyle {
 fn default_fps_style() -> u8 {
     1
 }
-fn default_fps_corner() -> u8 {
-    1
-}
 fn default_true() -> bool {
     true
 }
@@ -525,9 +522,9 @@ pub struct Settings {
     /// 0 = compact, 1 = full (graph + 1% low).
     #[serde(default = "default_fps_style")]
     pub fps_hud_style: u8,
-    /// 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
-    #[serde(default = "default_fps_corner")]
-    pub fps_hud_corner: u8,
+    /// 0 top-left (default), 1 top-right, 2 bottom-left, 3 bottom-right.
+    #[serde(default)]
+    pub fps_hud_spot: u8,
     /// Optional custom display names for the 14 built-in controls (empty = default Control::name()).
     #[serde(default)]
     pub control_labels: [String; 14],
@@ -663,7 +660,7 @@ impl Default for Settings {
             snap_to_grid: false,
             fps_hud_on: true,
             fps_hud_style: 1,
-            fps_hud_corner: 1,
+            fps_hud_spot: 0,
             control_labels: std::array::from_fn(|_| String::new()),
             layouts,
         }
@@ -736,6 +733,21 @@ impl Settings {
             s.custom_buttons = Self::default_goy_buttons();
             for c in Control::ALL {
                 s.button_visibility[c as usize] = if c == Control::Move { 1 } else { 2 };
+            }
+        }
+        // The FPS pill sits top-left now: move ESC / DEBUG / 3RD right, only while they still
+        // stand exactly where the old default put them.
+        for button in &mut s.custom_buttons {
+            let (old_x, new_x) = match button.custom_label.as_str() {
+                "ESC" => (0.07, 0.26),
+                "DEBUG" => (0.19, 0.37),
+                "3RD" => (0.31, 0.48),
+                _ => continue,
+            };
+            for p in &mut button.layouts {
+                if (p.center[0] - old_x).abs() < 0.002 && (p.center[1] - 0.08).abs() < 0.002 {
+                    p.center[0] = new_x;
+                }
             }
         }
         // Migrate legacy action:key.sneak / action:key.sprint tokens without overwriting user custom keybinds.
@@ -949,7 +961,7 @@ impl Settings {
         }
         self.joystick_style.sanitize();
         self.fps_hud_style = self.fps_hud_style.min(1);
-        self.fps_hud_corner = self.fps_hud_corner.min(3);
+        self.fps_hud_spot = self.fps_hud_spot.min(3);
         for (i, v) in self.floating_menu_pos.iter_mut().enumerate() {
             let def = default_floating_pos()[i];
             *v = if v.is_finite() {
@@ -1857,7 +1869,7 @@ impl Settings {
                 "ESC",
                 "key.keyboard.escape",
                 "",
-                0.07,
+                0.26,
                 0.08,
                 0.095,
                 1.30,
@@ -1872,7 +1884,7 @@ impl Settings {
                 "DEBUG",
                 "key.keyboard.f3",
                 "",
-                0.19,
+                0.37,
                 0.08,
                 0.095,
                 1.34,
@@ -1887,7 +1899,7 @@ impl Settings {
                 "3RD",
                 "key.keyboard.f5",
                 "",
-                0.31,
+                0.48,
                 0.08,
                 0.095,
                 1.28,

@@ -3802,6 +3802,69 @@ impl<'a> Ui<'a> {
         ok
     }
 
+    /// The LumiNyx "LN" letters with a comet (a bright head and a fading tail) circling them on a
+    /// thin orbit, centred on `(cx, cy)`, `width` dp wide; `t` is seconds. Used by the FPS pill.
+    /// `false` if the pictures could not be drawn.
+    pub fn draw_logo_comet(&mut self, cx: f32, cy: f32, width: f32, t: f32, alpha: f32) -> bool {
+        static LETTERS: std::sync::OnceLock<[Option<Vec<u8>>; 2]> = std::sync::OnceLock::new();
+        let letters = LETTERS.get_or_init(|| {
+            let load = |bytes: &[u8]| -> Option<Vec<u8>> {
+                let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+                decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+                let mut reader = decoder.read_info().ok()?;
+                let mut buf = vec![0; reader.output_buffer_size()?];
+                let info = reader.next_frame(&mut buf).ok()?;
+                if !matches!(info.color_type, png::ColorType::Rgba) || info.width != 364 || info.height != 336 {
+                    return None;
+                }
+                buf.truncate(info.buffer_size());
+                Some(buf)
+            };
+            [
+                load(include_bytes!("../assets/lnx_l.png")),
+                load(include_bytes!("../assets/lnx_n.png")),
+            ]
+        });
+        let [Some(l), Some(n)] = letters else {
+            return false;
+        };
+        let alpha = alpha.clamp(0.0, 1.0);
+        let height = width * 336.0 / 364.0;
+        let rect = [cx - width * 0.5, cy - height * 0.5, width, height];
+        let mut ok = self.image_faded("lnx-l", 364, 336, l.as_slice(), rect, alpha);
+        ok &= self.image_faded("lnx-n", 364, 336, n.as_slice(), rect, alpha);
+        // The thin orbit.
+        let d = width * 0.92;
+        self.stroke_rounded(
+            cx - d * 0.5,
+            cy - d * 0.5,
+            d,
+            d,
+            d * 0.5,
+            1.0,
+            color::with_alpha(color::hex(0xc9a7ff, 255), 0.30 * alpha),
+        );
+        // The comet: head first, then a tail of smaller and fainter dots.
+        let r = d * 0.5;
+        let head = (width * 0.085).max(1.6);
+        let angle = t * 2.6;
+        const TAIL: usize = 14;
+        for k in (0..TAIL).rev() {
+            let f = k as f32 / TAIL as f32;
+            let a = angle - k as f32 * 0.10;
+            let (x, y) = (cx + r * a.cos(), cy + r * a.sin());
+            let size = head * (1.0 - 0.7 * f);
+            let fade = (1.0 - f).powf(1.6) * alpha;
+            let tone = if k == 0 { color::hex(0xffffff, 255) } else { color::hex(0xc9a7ff, 255) };
+            if k == 0 {
+                let g = size * 2.4;
+                self.rounded(x - g, y - g, g * 2.0, g * 2.0, g, color::with_alpha(color::hex(0xc9a7ff, 255), 0.30 * alpha));
+            }
+            self.rounded(x - size, y - size, size * 2.0, size * 2.0, size, color::with_alpha(tone, fade));
+        }
+        ok
+    }
+
     pub fn intro_mark_layout(&self) -> (f32, f32, f32) {
         let cy = (self.h * 0.37).clamp(110.0, self.h - 150.0);
         (self.w * 0.5, cy, (self.h * 0.19).clamp(64.0, 88.0))

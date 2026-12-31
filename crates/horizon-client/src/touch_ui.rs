@@ -23,17 +23,6 @@ pub struct PresetDialogState {
 /// One mod of the menu's Mod tab: its index in `ModList::installed`, its title and whether it is on.
 pub type ModRow = (usize, String, bool);
 
-/// The mods the menu's Mod tab shows: the installed ones that are not hidden (a LumiNyx mod
-/// that is not "downloaded" in the launcher stays out).
-pub fn menu_mod_rows(list: &crate::mod_list::ModList) -> Vec<ModRow> {
-    list.installed
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| !m.dev && !crate::mod_list::hidden_in_game(&m.id, &list.enabled))
-        .map(|(i, m)| (i, m.title.clone(), list.is_on(i)))
-        .collect()
-}
-
 /// Order of the hub's tabs, left to right (5 is the Mod tab).
 const HUB_TAB_ORDER: [u8; 6] = [5, 0, 1, 2, 3, 4];
 
@@ -80,6 +69,8 @@ pub struct TouchUi {
     pub tab_anim: Cell<f32>,
     pub last_anim_tick: Cell<Option<Instant>>,
     fps_last: Cell<Option<Instant>>,
+    /// Ids of the mods the Mod tab has shown: they stay listed after being switched off.
+    mod_keep: RefCell<std::collections::BTreeSet<String>>,
     fps_acc: Cell<f32>,
     fps_frames: Cell<u32>,
     fps_cur: Cell<f32>,
@@ -130,6 +121,7 @@ impl Default for TouchUi {
             tab_anim: Cell::new(1.0),
             last_anim_tick: Cell::new(None),
             fps_last: Cell::new(None),
+            mod_keep: RefCell::new(std::collections::BTreeSet::new()),
             fps_acc: Cell::new(0.0),
             fps_frames: Cell::new(0),
             fps_cur: Cell::new(0.0),
@@ -1812,6 +1804,32 @@ impl TouchUi {
         p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
     }
 
+    /// The mods the menu's Mod tab shows: the installed ones that are not hidden (a LumiNyx mod
+    /// that is not "downloaded" in the launcher stays out). A mod that was shown stays listed
+    /// after it is switched off, so it can be switched on again.
+    pub fn mod_rows(&self, list: &crate::mod_list::ModList) -> Vec<ModRow> {
+        let mut keep = self.mod_keep.borrow_mut();
+        let mut rows = Vec::new();
+        for (i, m) in list.installed.iter().enumerate() {
+            if m.dev {
+                continue;
+            }
+            let shown = !crate::mod_list::hidden_in_game(&m.id, &list.enabled);
+            if shown {
+                keep.insert(m.id.clone());
+            }
+            if shown || keep.contains(&m.id) {
+                rows.push((i, m.title.clone(), list.is_on(i)));
+            }
+        }
+        rows
+    }
+
+    /// Scrolls the open menu by `dy` dp (the mouse wheel).
+    pub fn scroll_hub(&mut self, dy: f32) {
+        self.hub_scroll = (self.hub_scroll + dy).clamp(0.0, self.hub_max_scroll.get());
+    }
+
     /// Updates the FPS estimate; called once per drawn frame.
     fn fps_tick(&self) {
         let now = Instant::now();
@@ -1858,19 +1876,19 @@ impl TouchUi {
     /// Size and position of the FPS pill that also opens the menu.
     pub fn fps_pill_rect(w: f32, h: f32, settings: &crate::touch::Settings) -> [f32; 4] {
         let (pw, ph) = if !settings.fps_hud_on {
-            (38.0, 38.0)
+            (40.0, 40.0)
         } else if settings.fps_hud_style == 0 {
-            (96.0, 32.0)
+            (108.0, 40.0)
         } else {
-            (132.0, 50.0)
+            (140.0, 48.0)
         };
         let m = 8.0;
-        let x = if settings.fps_hud_corner == 0 || settings.fps_hud_corner == 2 {
+        let x = if settings.fps_hud_spot == 0 || settings.fps_hud_spot == 2 {
             m
         } else {
             (w - pw - m).max(m)
         };
-        let y = if settings.fps_hud_corner < 2 {
+        let y = if settings.fps_hud_spot < 2 {
             m
         } else {
             (h - ph - m).max(m)
@@ -2839,7 +2857,7 @@ impl TouchUi {
                     return Some(InGameMenuAction::Close);
                 }
                 if inside([cx, body_y + 460.0, cw, 46.0]) {
-                    settings.fps_hud_corner = (settings.fps_hud_corner + 1) % 4;
+                    settings.fps_hud_spot = (settings.fps_hud_spot + 1) % 4;
                     let _ = settings.save();
                     return Some(InGameMenuAction::Close);
                 }
@@ -2881,7 +2899,7 @@ impl TouchUi {
         let muted_c = theme.text_muted;
         let danger_c = theme.danger;
 
-        // FPS pill (top corner): always visible, tapping it opens the LumiNyx menu.
+        // FPS pill (top-left by default): always visible, tapping it opens the LumiNyx menu.
         self.fps_tick();
         {
             let pill_alpha = if self.floating_menu {
@@ -2901,13 +2919,9 @@ impl TouchUi {
             } else {
                 color::with_alpha(muted_c, pill_alpha)
             };
-            let ring = color::with_alpha(accent, pill_alpha);
-            let radius = if settings.fps_hud_on && settings.fps_hud_style == 1 {
-                14.0
-            } else {
-                ph * 0.5
-            };
-            ui.rounded(px, py, pw, ph, radius, rgba(13, 10, 28, a8(178.0)));
+            let full = settings.fps_hud_on && settings.fps_hud_style == 1;
+            let radius = if full { 16.0 } else { ph * 0.5 };
+            ui.rounded(px, py, pw, ph, radius, rgba(13, 10, 28, a8(205.0)));
             ui.stroke_rounded(
                 px,
                 py,
@@ -2916,33 +2930,53 @@ impl TouchUi {
                 radius,
                 1.2,
                 if self.floating_menu {
-                    ring
+                    color::with_alpha(accent, pill_alpha)
                 } else {
-                    rgba(201, 167, 255, a8(115.0))
+                    rgba(201, 167, 255, a8(140.0))
                 },
             );
-            // LN mark
-            let logo = 22.0;
-            let (lx, ly) = if settings.fps_hud_on && settings.fps_hud_style == 1 {
-                (px + 8.0, py + 6.0)
+            // LN mark with a comet circling it.
+            static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+            let clock = CLOCK.get_or_init(Instant::now).elapsed().as_secs_f32();
+            let logo = 30.0;
+            let (lx, ly) = if settings.fps_hud_on {
+                (px + 7.0, py + (if full { 5.0 } else { (ph - logo) * 0.5 }))
             } else {
                 (px + (pw - logo) * 0.5, py + (ph - logo) * 0.5)
             };
-            ui.stroke_rounded(lx, ly, logo, logo, logo * 0.5, 2.0, ring);
-            ui.centered_fit(
-                Face::SemiBold,
-                9.0,
-                [lx, ly, logo, logo],
-                color::with_alpha(accent, pill_alpha),
-                "LN",
+            let drawn = ui.draw_logo_comet(
+                lx + logo * 0.5,
+                ly + logo * 336.0 / 364.0 * 0.5 + 1.0,
+                logo,
+                clock,
+                pill_alpha,
             );
+            if !drawn {
+                ui.stroke_rounded(lx, ly, logo, logo, logo * 0.5, 2.0, color::with_alpha(accent, pill_alpha));
+                ui.centered_fit(
+                    Face::SemiBold,
+                    9.0,
+                    [lx, ly, logo, logo],
+                    color::with_alpha(accent, pill_alpha),
+                    "LN",
+                );
+            }
             if settings.fps_hud_on {
+                // A thin divider, then the number, "FPS" and (full style) 1% low and the graph.
+                let div_x = px + 44.0;
+                ui.fill(
+                    div_x,
+                    py + 9.0,
+                    1.0,
+                    ph - 18.0,
+                    rgba(201, 167, 255, a8(80.0)),
+                );
                 let num = format!("{}", fps.round() as i32);
-                let num_x = px + 36.0;
-                let (num_y, num_size) = if settings.fps_hud_style == 1 {
+                let num_x = div_x + 9.0;
+                let (num_y, num_size) = if full {
                     (py + 3.0, 18.0)
                 } else {
-                    (py + 5.0, 17.0)
+                    (py + 8.0, 18.0)
                 };
                 let nw = ui.text(Face::SemiBold, num_size, num_x, num_y, fps_col, &num);
                 ui.text(
@@ -2953,21 +2987,23 @@ impl TouchUi {
                     color::with_alpha(muted_c, pill_alpha),
                     "FPS",
                 );
-                if settings.fps_hud_style == 1 {
+                if full {
                     let low = format!("low {}", self.fps_low.get().round() as i32);
                     let lw = ui.measure(Face::Regular, 8.5, &low);
                     ui.text(
                         Face::Regular,
                         8.5,
                         px + pw - lw - 9.0,
-                        py + 10.0,
+                        py + 9.0,
                         color::with_alpha(muted_c, pill_alpha),
                         &low,
                     );
                     let bars = self.fps_bars.borrow();
+                    let shown = bars.len().saturating_sub(21);
+                    let bars = &bars[shown..];
                     let top = bars.iter().copied().fold(60.0_f32, f32::max);
-                    let bx = px + 6.0;
-                    let by = py + 29.0;
+                    let bx = div_x + 9.0;
+                    let by = py + 27.0;
                     let bh = 15.0;
                     for (k, v) in bars.iter().enumerate() {
                         let hh = (v / top).clamp(0.05, 1.0) * bh;
@@ -4072,7 +4108,7 @@ impl TouchUi {
                     "Posisi FPS",
                     "Pojok layar tempat pil FPS berada",
                     None,
-                    Some(match settings.fps_hud_corner {
+                    Some(match settings.fps_hud_spot {
                         0 => "Kiri atas",
                         1 => "Kanan atas",
                         2 => "Kiri bawah",

@@ -15420,7 +15420,7 @@ impl Game<'_> {
                 self.pad
                     .touch_ui
                     .draw(&mut hud, &self.gui.atlas, self.pad_in_menu());
-                let mod_rows = horizon_client::touch_ui::menu_mod_rows(&self.settings.mods);
+                let mod_rows = self.pad.touch_ui.mod_rows(&self.settings.mods);
                 self.pad.touch_ui.draw_floating_menu(
                     &mut hud,
                     &self.gui.atlas,
@@ -16965,6 +16965,18 @@ impl Game<'_> {
                 }
                 return;
             }
+        }
+        // The mouse wheel scrolls the open menu.
+        #[cfg(target_os = "android")]
+        if let WindowEvent::MouseWheel { delta, .. } = &event
+            && self.pad.touch_ui.floating_menu
+        {
+            let dy = match delta {
+                winit::event::MouseScrollDelta::LineDelta(_, y) => *y * 48.0,
+                winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+            };
+            self.pad.touch_ui.scroll_hub(-dy);
+            return;
         }
         // A real mouse (OTG) clicking the FPS pill or the open menu acts as a finger.
         #[cfg(target_os = "android")]
