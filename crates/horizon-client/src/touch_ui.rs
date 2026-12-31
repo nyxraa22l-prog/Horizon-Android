@@ -20,6 +20,23 @@ pub struct PresetDialogState {
     pub confirm_replace_open: bool,
 }
 
+/// One mod of the menu's Mod tab: its index in `ModList::installed`, its title and whether it is on.
+pub type ModRow = (usize, String, bool);
+
+/// The mods the menu's Mod tab shows: the installed ones that are not hidden (a LumiNyx mod
+/// that is not "downloaded" in the launcher stays out).
+pub fn menu_mod_rows(list: &crate::mod_list::ModList) -> Vec<ModRow> {
+    list.installed
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.dev && !crate::mod_list::hidden_in_game(&m.id, &list.enabled))
+        .map(|(i, m)| (i, m.title.clone(), list.is_on(i)))
+        .collect()
+}
+
+/// Order of the hub's tabs, left to right (5 is the Mod tab).
+const HUB_TAB_ORDER: [u8; 6] = [5, 0, 1, 2, 3, 4];
+
 pub struct TouchUi {
     pub expanded: bool,
     pub floating_menu: bool,
@@ -86,7 +103,7 @@ impl Default for TouchUi {
             expanded: false,
             floating_menu: false,
             floating_drag: None,
-            hub_tab: 0,
+            hub_tab: 5,
             hub_scroll: 0.0,
             hub_max_scroll: Cell::new(0.0),
             hub_scroll_drag: None,
@@ -185,6 +202,8 @@ pub enum InGameMenuAction {
     ToggleGameAnimations,
     /// Send a custom keyboard key, mouse button/scroll, or gameplay action token immediately.
     SendCustomInput(String),
+    /// Turn mod number `i` (an index of `ModList::installed`) on or off right now.
+    ToggleMod(usize),
 }
 
 fn key_code_to_char(code: KeyCode) -> Option<char> {
@@ -1775,6 +1794,24 @@ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) 
 }
 
 impl TouchUi {
+    /// Whether `p_gui` (GUI coordinates, like a touch) is over the FPS pill that opens the menu.
+    pub fn mouse_over_pill(
+        &self,
+        b: &mut HudBatch,
+        a: &HudAtlas,
+        p_gui: [f32; 2],
+        settings: &crate::touch::Settings,
+    ) -> bool {
+        let ui = crate::ui_theme::Ui::mobile(a, b, (0.0, 0.0));
+        let (w, h) = (ui.w, ui.h);
+        let p = [
+            p_gui[0] * ui.batch.scale / ui.density,
+            p_gui[1] * ui.batch.scale / ui.density,
+        ];
+        let r = Self::fps_pill_rect(w, h, settings);
+        p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3]
+    }
+
     /// Updates the FPS estimate; called once per drawn frame.
     fn fps_tick(&self) {
         let now = Instant::now();
@@ -1885,6 +1922,7 @@ impl TouchUi {
         phase: TouchPhase,
         p_gui: [f32; 2],
         settings: &mut crate::touch::Settings,
+        mods: &[ModRow],
     ) -> Option<InGameMenuAction> {
         use crate::touch::ControlStyle;
         self.goy_mode = settings.control_style == ControlStyle::GoyControl;
@@ -2428,9 +2466,9 @@ impl TouchUi {
             }
 
             // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
-            let tab_w = (dw - 32.0) / 5.0;
-            for ti in 0..5u8 {
-                let tx = dx + 16.0 + ti as f32 * tab_w;
+            let tab_w = (dw - 32.0) / 6.0;
+            for (slot, ti) in HUB_TAB_ORDER.into_iter().enumerate() {
+                let tx = dx + 16.0 + slot as f32 * tab_w;
                 if inside([tx, dy + 52.0, tab_w - 4.0, 32.0]) {
                     if self.hub_tab != ti {
                         self.hub_tab = ti;
@@ -2732,6 +2770,15 @@ impl TouchUi {
                     return Some(InGameMenuAction::ToggleInventoryControls);
                 }
             }
+            5 => {
+                // Mod tab: one switch per mod.
+                for (slot, (index, _, _)) in mods.iter().enumerate() {
+                    let ry = body_y + 40.0 + slot as f32 * 54.0;
+                    if inside([cx, ry, cw, 46.0]) {
+                        return Some(InGameMenuAction::ToggleMod(*index));
+                    }
+                }
+            }
             _ => {
                 // Tab 3: Advanced & Quick Actions
                 let row_h = 46.0;
@@ -2810,6 +2857,7 @@ impl TouchUi {
         b: &mut HudBatch,
         a: &HudAtlas,
         settings: &crate::touch::Settings,
+        mods: &[ModRow],
     ) {
         use crate::touch::ControlStyle;
         use crate::ui_theme::{Face, Icon, Ui, color};
@@ -3010,17 +3058,19 @@ impl TouchUi {
         ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
 
         // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
-        let tabs: [(Icon, &str); 5] = [
+        let tabs: [(Icon, &str); 6] = [
             (Icon::HorizonLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
             (Icon::MicrosoftGrid, "Buttons"),
             (Icon::Flask, "Advanced"),
+            (Icon::Gear, "Mod"),
         ];
-        let tab_w = (dw - 32.0) / 5.0;
-        for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
-            let active = self.hub_tab == ti as u8;
-            let tr = [dx + 16.0 + ti as f32 * tab_w, dy + 52.0, tab_w - 4.0, 30.0];
+        let tab_w = (dw - 32.0) / 6.0;
+        for (slot, ti) in HUB_TAB_ORDER.into_iter().enumerate() {
+            let (ic, lbl) = tabs[ti as usize];
+            let active = self.hub_tab == ti;
+            let tr = [dx + 16.0 + slot as f32 * tab_w, dy + 52.0, tab_w - 4.0, 30.0];
             if active {
                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 15.0, accent);
             } else {
@@ -3044,6 +3094,7 @@ impl TouchUi {
             1 => 368.0,
             2 => 410.0,
             3 => 242.0,
+            5 => (mods.len() as f32 * 54.0 + 60.0).max(120.0),
             _ => 510.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
@@ -3853,6 +3904,23 @@ impl TouchUi {
                     Some(settings.inventory_controls),
                     None,
                 );
+            }
+            5 => {
+                ui.text(Face::SemiBold, 10.2, cx, body_y, muted_c, "MOD DI GAME");
+                if mods.is_empty() {
+                    ui.text(
+                        Face::Regular,
+                        11.0,
+                        cx,
+                        body_y + 22.0,
+                        muted_c,
+                        "Belum ada mod yang dimuat. Masuk ke dunia, atau unduh dulu di halaman Mod launcher.",
+                    );
+                }
+                for (slot, (_, title, on)) in mods.iter().enumerate() {
+                    let ry = body_y + 40.0 + slot as f32 * 54.0;
+                    draw_toggle_row(&mut ui, ry, title, "Ketuk untuk nyala/mati", Some(*on), None);
+                }
             }
             _ => {
                 // Tab 3: Advanced & Quick Actions

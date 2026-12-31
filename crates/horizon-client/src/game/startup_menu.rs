@@ -1547,6 +1547,46 @@ impl Loading {
             }
             return Ok(());
         }
+        // A real mouse (OTG) clicking the FPS pill or the open menu acts as a finger.
+        #[cfg(target_os = "android")]
+        if let WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        } = &event
+        {
+            let down = *state == ElementState::Pressed;
+            let raw_size = self.menu_size();
+            let mut b = HudBatch::new(raw_size);
+            let cursor = [self.menu.cursor.0, self.menu.cursor.1];
+            let over = self.menu.touch.floating_menu
+                || self.menu.touch.floating_drag.is_some()
+                || self.gui.as_ref().is_some_and(|gui| {
+                    self.menu.touch.mouse_over_pill(
+                        &mut b,
+                        &gui.atlas,
+                        cursor,
+                        &self.menu.controls.settings,
+                    )
+                });
+            if over {
+                let touch = winit::event::Touch {
+                    device_id: *device_id,
+                    phase: if down {
+                        winit::event::TouchPhase::Started
+                    } else {
+                        winit::event::TouchPhase::Ended
+                    },
+                    location: winit::dpi::PhysicalPosition::new(
+                        f64::from(cursor[0] * b.scale),
+                        f64::from(cursor[1] * b.scale),
+                    ),
+                    force: None,
+                    id: 7_777_001,
+                };
+                return self.menu_event(event_loop, WindowEvent::Touch(touch));
+            }
+        }
         #[cfg(target_os = "android")]
         if let WindowEvent::Touch(touch) = &event {
             self.menu.keyboard_navigation = false;
@@ -1573,10 +1613,15 @@ impl Loading {
                     touch.phase,
                     p,
                     &mut self.menu.controls.settings,
+                    &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
                 )
             {
                 match hub_act {
                     InGameMenuAction::Close => {}
+                    InGameMenuAction::ToggleMod(i) => {
+                        self.settings.mods.toggle(i);
+                        self.menu_option_events(vec![Event::Changed]);
+                    }
                     InGameMenuAction::ForceKill => {
                         let _ = self.menu.controls.settings.save();
                         std::process::exit(0);
@@ -2510,7 +2555,12 @@ impl Loading {
             self.menu.touch.draw(batch, &gui.atlas, true);
             self.menu
                 .touch
-                .draw_floating_menu(batch, &gui.atlas, &self.menu.controls.settings);
+                .draw_floating_menu(
+                    batch,
+                    &gui.atlas,
+                    &self.menu.controls.settings,
+                    &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
+                );
         }
         self.menu
             .frame_graph

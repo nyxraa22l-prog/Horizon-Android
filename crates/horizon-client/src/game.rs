@@ -15420,10 +15420,12 @@ impl Game<'_> {
                 self.pad
                     .touch_ui
                     .draw(&mut hud, &self.gui.atlas, self.pad_in_menu());
+                let mod_rows = horizon_client::touch_ui::menu_mod_rows(&self.settings.mods);
                 self.pad.touch_ui.draw_floating_menu(
                     &mut hud,
                     &self.gui.atlas,
                     &self.pad.touch.settings,
+                    &mod_rows,
                 );
                 if let Some(status) = shader_packs::pending_shader_pack_status() {
                     let mut ui =
@@ -16963,6 +16965,19 @@ impl Game<'_> {
                 }
                 return;
             }
+        }
+        // A real mouse (OTG) clicking the FPS pill or the open menu acts as a finger.
+        #[cfg(target_os = "android")]
+        if let WindowEvent::MouseInput {
+            device_id,
+            state,
+            button: MouseButton::Left,
+        } = &event
+            && let Some(touch_event) =
+                self.android_mouse_hub_touch(*device_id, *state == ElementState::Pressed)
+        {
+            self.handle_window_event(event_loop, id, touch_event);
+            return;
         }
         #[cfg(target_os = "android")]
         if let WindowEvent::Touch(touch) = &event {

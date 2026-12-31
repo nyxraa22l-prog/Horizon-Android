@@ -713,6 +713,46 @@ impl Game<'_> {
             Ok(())
         }
     }
+    /// A left click of a real mouse on the FPS pill (or while the menu is open) becomes a touch
+    /// so the menu answers to the mouse like to a finger.
+    pub(super) fn android_mouse_hub_touch(
+        &mut self,
+        device_id: DeviceId,
+        down: bool,
+    ) -> Option<WindowEvent> {
+        let size = if let Some(r) = self.renderer.as_ref() {
+            winit::dpi::PhysicalSize::new(r.config.width, r.config.height)
+        } else {
+            self.window.as_ref()?.inner_size()
+        };
+        let mut b = HudBatch::new([size.width, size.height]);
+        let cursor = [self.cursor.0, self.cursor.1];
+        let over = self.pad.touch_ui.floating_menu
+            || self.pad.touch_ui.floating_drag.is_some()
+            || self.pad.touch_ui.mouse_over_pill(
+                &mut b,
+                &self.gui.atlas,
+                cursor,
+                &self.pad.touch.settings,
+            );
+        if !over {
+            return None;
+        }
+        Some(WindowEvent::Touch(Touch {
+            device_id,
+            phase: if down {
+                TouchPhase::Started
+            } else {
+                TouchPhase::Ended
+            },
+            location: winit::dpi::PhysicalPosition::new(
+                f64::from(cursor[0] * b.scale),
+                f64::from(cursor[1] * b.scale),
+            ),
+            force: None,
+            id: 7_777_001,
+        }))
+    }
     pub(super) fn android_aux_touch(
         &mut self,
         t: &Touch,
@@ -764,6 +804,7 @@ impl Game<'_> {
                 t.phase,
                 p,
                 &mut self.pad.touch.settings,
+                &horizon_client::touch_ui::menu_mod_rows(&self.settings.mods),
             )
         {
             use horizon_client::touch_ui::InGameMenuAction;
@@ -775,6 +816,11 @@ impl Game<'_> {
             }
             match menu_act {
                 InGameMenuAction::Close => {}
+                InGameMenuAction::ToggleMod(i) => {
+                    self.settings.touch = self.pad.touch.settings.clone();
+                    self.settings.mods.toggle(i);
+                    let _ = self.handle_option_events(vec![horizon_client::options_ui::Event::Changed]);
+                }
                 InGameMenuAction::OpenControlEditor => {
                     self.pad.touch.open_editor();
                     self.android_sync_pointer();
