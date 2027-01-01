@@ -4374,7 +4374,7 @@ impl Launcher {
     /// Full screen Material 3 view for update detection and automated installation.
     fn draw_update_fullscreen_ui(&mut self, ui: &mut Ui, w: f32, h: f32) {
         let status = crate::updater::get_status();
-        let (info, is_downloading, is_downloaded) = match &status {
+        let (info, _is_downloading, _is_downloaded) = match &status {
             crate::updater::UpdateStatus::Available(info) => (Some(info.clone()), false, false),
             crate::updater::UpdateStatus::Downloading { .. } => {
                 let info = self.catalog.update_info.clone();
@@ -4509,7 +4509,11 @@ impl Launcher {
             "What's New in this release:",
         );
 
-        let lines: Vec<&str> = info.changelog.lines().collect();
+        let empty_note = loc("Details coming soon.", "Isi pembaruan segera hadir.");
+        let mut lines: Vec<&str> = info.changelog.lines().collect();
+        if info.changelog.trim().is_empty() {
+            lines = vec![empty_note.as_str()];
+        }
         let line_h = 20.0;
         let text_top = box_y + 36.0;
         let text_bottom = box_y + box_h - 10.0;
@@ -4618,6 +4622,19 @@ impl Launcher {
             _ => {}
         }
 
+        // Source line
+        ui.text(
+            Face::Regular,
+            11.5,
+            mx + 20.0,
+            my + mh - 80.0,
+            my3_muted(),
+            &loc(
+                "Downloaded from luminyxx.netlify.app",
+                "Diunduh dari luminyxx.netlify.app",
+            ),
+        );
+
         // Bottom CTA Buttons (>=44dp)
         let btn_y = my + mh - 56.0;
         let btn_h = 44.0;
@@ -4628,26 +4645,17 @@ impl Launcher {
             ui,
             &mut self.targets,
             [mx + 20.0, btn_y, dismiss_w, btn_h],
-            "Later",
+            &loc("Later", "Nanti"),
             Action::CloseUpdateScreen,
             false,
         );
-
-        let (btn_lbl, btn_act, btn_enabled) = if is_downloading {
-            ("Downloading...", Action::TriggerUpdateInstall, false)
-        } else if is_downloaded {
-            ("Install Now", Action::TriggerUpdateInstall, true)
-        } else {
-            ("Update & Install", Action::TriggerUpdateInstall, true)
-        };
-
         button(
             ui,
             &mut self.targets,
             [mx + mw - 20.0 - update_btn_w, btn_y, update_btn_w, btn_h],
-            btn_lbl,
-            btn_act,
-            btn_enabled,
+            &loc("Download on web", "Unduh di web"),
+            Action::TriggerUpdateInstall,
+            true,
         );
     }
 
@@ -8949,24 +8957,11 @@ impl Launcher {
                 crate::updater::dismiss();
             }
             Some(Action::TriggerUpdateInstall) => {
-                let status = crate::updater::get_status();
-                match status {
-                    crate::updater::UpdateStatus::Available(info) => {
-                        crate::updater::download_and_install_in_background(info, self.home.clone());
-                    }
-                    crate::updater::UpdateStatus::Downloaded { path, .. } => {
-                        crate::updater::trigger_install(&path);
-                    }
-                    crate::updater::UpdateStatus::Error(_) => {
-                        if let Some(info) = self.catalog.update_info.clone() {
-                            crate::updater::download_and_install_in_background(
-                                info,
-                                self.home.clone(),
-                            );
-                        }
-                    }
-                    _ => {}
-                }
+                self.catalog.status = if crate::platform::open_url("https://luminyxx.netlify.app") {
+                    loc("Opening the download page.", "Membuka halaman unduh.")
+                } else {
+                    loc("No browser available.", "Browser tidak tersedia.")
+                };
             }
             Some(Action::CheckForUpdates) => {
                 self.catalog.status = "Checking for updates...".into();

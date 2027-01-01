@@ -1374,6 +1374,8 @@ pub(super) fn begin(game: &mut Game<'_>, alpha: f64) {
                         let i = usize::from(left);
                         let h = usize::from(s.main_left != left);
                         let id = &s.last_items[h];
+                        // An empty hand is edited as `minecraft:air` (its key in the editor).
+                        let held_id: &str = if id.is_empty() { "minecraft:air" } else { id.as_str() };
                         let owns = s.active.as_ref().is_some_and(|p| {
                             (s.main_left != (p.hand == action::Hand::Off)) == left
                                 || punchy_engine::policy::dual_handed(&p.clip, p.time, s.offhand_item, s.offhand_item)
@@ -1395,8 +1397,8 @@ pub(super) fn begin(game: &mut Game<'_>, alpha: f64) {
                             ..Default::default()
                         };
                         let tags = held_tags(game, id);
-                        let arm = editor_transform(&s, id, left, "arm", &tags);
-                        let item = editor_transform(&s, id, left, "item", &tags);
+                        let arm = editor_transform(&s, held_id, left, "arm", &tags);
+                        let item = editor_transform(&s, held_id, left, "item", &tags);
                         let suppress_tuning = animation.is_some_and(|(c, t, _)| {
                             c.effect_active("disable_arm_tuning", t)
                                 || (c.effect_active("use_keyframes_v2", t)
@@ -1923,6 +1925,7 @@ fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, field
         ("Undo".to_owned(), 33),
         ("Redo".to_owned(), 34),
         ("Reset tab".to_owned(), 1002),
+        ("Copy to other".to_owned(), 28),
     ];
     for (n, (label, code)) in tools.into_iter().enumerate() {
         items.push(EditItem { rect: [rx, 28.0 + n as f32 * 23.0, 90.0, 20.0], act: Some(EditAct::Code(code)), label, value: None, on: false });
@@ -1982,6 +1985,10 @@ fn edit_enter(game: &mut Game<'_>) {
         let item = held_item_id(game, s.editor.selected_hand);
         if s.editor.selected_target == "line" && item != "minecraft:fishing_rod" {
             s.editor.selected_target = "item".into();
+        }
+        // An empty hand has only its arm to edit.
+        if item == "minecraft:air" {
+            s.editor.selected_target = "arm".into();
         }
         // The in-game mode edits the held item itself; groups and tags stay in the old page.
         s.editor.selected_scope = "item".into();
@@ -2165,7 +2172,7 @@ pub(super) fn edit_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBat
     let (items, held, title) = STATE.with(|cell| {
         let s = cell.borrow();
         let item = held_item_id(game, s.editor.selected_hand);
-        let title = format!("Editing {}", item.trim_start_matches("minecraft:"));
+        let title = if item == "minecraft:air" { "Editing empty hand".to_owned() } else { format!("Editing {}", item.trim_start_matches("minecraft:")) };
         (edit_view(game, &s, w, h), s.edit_hold.map(|hold| hold.act), title)
     });
     let title_width = game.native_text_width(&title);
