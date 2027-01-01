@@ -774,6 +774,27 @@ pub struct LocalItem {
     pub badge: &'static str,
     pub subtitle: String,
 }
+/// The shader pack that comes with the launcher (Starling Visuals, MIT, shown as LumiNyx): written
+/// into `shaderpacks/` when it is missing or out of date, so it is listed like any other pack and
+/// the player turns it on from the Shaders list.
+const BUNDLED_SHADER: &str = "LumiNyx-Starling-Visuals.zip";
+static BUNDLED_SHADER_ZIP: &[u8] = include_bytes!("../../assets/LumiNyx-Starling-Visuals.zip");
+
+fn ensure_bundled_shader(game: &Path) {
+    let dir = game.join("shaderpacks");
+    if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return;
+    }
+    let target = dir.join(BUNDLED_SHADER);
+    let current = std::fs::metadata(&target).map(|m| m.len()).ok();
+    if current == Some(BUNDLED_SHADER_ZIP.len() as u64) {
+        return;
+    }
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = std::fs::write(&target, BUNDLED_SHADER_ZIP);
+    }
+}
+
 impl Catalog {
     pub fn new(home: &Path) -> Self {
         let config = Config::load(home);
@@ -874,6 +895,7 @@ impl Catalog {
         let on = horizon_client::mod_list::ModList::load(&game);
         self.bundled_enabled = on.enabled.difference(&on.disabled).cloned().collect();
         let settings = horizon_client::settings::Settings::load(&game.join("options.txt"));
+        ensure_bundled_shader(&game);
         self.local.clear();
         for kind in horizon_client::content_files::Kind::ALL {
             let dir = game.join(kind.folder());
@@ -947,19 +969,24 @@ impl Catalog {
                     "Java Mod (.jar -> .hmod)"
                 } else if name.ends_with(".hshader") {
                     "Horizon Shader (.hshader)"
+                } else if name == BUNDLED_SHADER {
+                    "LumiNyx built-in shader"
                 } else if kind == horizon_client::content_files::Kind::Shaders {
                     "Shader Pack (.zip)"
                 } else {
                     "Resource Pack (.zip)"
                 };
                 let subtitle = format!("{ext_tag}  •  {}  •  {name}", format_file_size(size_bytes));
-                let clean_title = name
-                    .strip_suffix(".hmod")
-                    .or_else(|| name.strip_suffix(".jar"))
-                    .or_else(|| name.strip_suffix(".hshader"))
-                    .or_else(|| name.strip_suffix(".zip"))
-                    .unwrap_or(&name)
-                    .to_owned();
+                let clean_title = if name == BUNDLED_SHADER {
+                    "LumiNyx (Starling Visuals)".to_owned()
+                } else {
+                    name.strip_suffix(".hmod")
+                        .or_else(|| name.strip_suffix(".jar"))
+                        .or_else(|| name.strip_suffix(".hshader"))
+                        .or_else(|| name.strip_suffix(".zip"))
+                        .unwrap_or(&name)
+                        .to_owned()
+                };
                 self.local.push(LocalItem {
                     kind,
                     file: name,

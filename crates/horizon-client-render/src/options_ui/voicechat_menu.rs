@@ -855,6 +855,7 @@ fn widgets(s: &State, f: &Frame, scroll: f32) -> (Vec<Widget>, f32) {
             col.text("By nyxraa  -  TikTok @nyxraa.a", DIM);
             col.put(ROW, Kind::Button { label: "Tes komentar".into(), lit: None, act: Act::Do(Action::LiveTest), primary: true });
             col.put(ROW, button(format!("Mode: {}", if val(9) == "Floating" { "Melayang" } else { "Layar" }), Act::Do(Action::Live(9))));
+            col.put(ROW, button("Riwayat komentar", Act::Do(Action::Live(100))));
             col.put(ROW, button("Semua pengaturan", Act::Go(Tab::Live)));
             col.put(ROW, button("Panduan Termux", Act::Go(Tab::LiveGuide)));
             col.heading("NYALA / MATI");

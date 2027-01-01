@@ -8,6 +8,7 @@ fn liveboard_listed(mods: &mut Vec<crate::game::native_hooks::NativeMod>) {
         keys: vec![
             [m::KEY.into(), "Write a note".into(), m::DEFAULT_KEY.into()],
             [m::MENU_KEY.into(), "Where the settings are".into(), m::DEFAULT_MENU_KEY.into()],
+            [m::HISTORY_KEY.into(), "Chat history".into(), m::DEFAULT_HISTORY_KEY.into()],
         ],
     });
 }

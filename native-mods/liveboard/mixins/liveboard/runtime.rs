@@ -23,18 +23,22 @@ pub(super) const ID: &str = "liveboard";
 pub(super) const DESCRIPTION: &str = "For live streams: a big note at the top of the screen (key N) and the TikTok chat as bubbles with themes, on the screen or floating above you. F9 opens the settings; tap a bubble to pop it (needs the Termux helper for the chat).";
 pub(super) const KEY: &str = "note";
 pub(super) const DEFAULT_KEY: &str = "key.keyboard.n";
+pub(super) const HISTORY_KEY: &str = "history";
+pub(super) const DEFAULT_HISTORY_KEY: &str = "key.keyboard.b";
 pub(super) const MENU_KEY: &str = "menu";
 pub(super) const DEFAULT_MENU_KEY: &str = "key.keyboard.f9";
 
 const ADDR: &str = "127.0.0.1:8765";
 const HISTORY: usize = 20;
+/// The comments kept for the history panel (key B).
+const LOG_MAX: usize = 50;
 const PENDING_MAX: usize = 400;
 /// A bubble stays at least this long, even when more are waiting.
 const MIN_SHOWN: f32 = 1.2;
 const NAME_COLORS: [u32; 8] = [0xFF6B6B, 0xFFB36B, 0xFFE36B, 0x8BEA7A, 0x6BE3D6, 0x6BA8FF, 0xB28BFF, 0xFF8BD0];
 
 /// The settings: a row each, its label and the values it cycles through.
-const ROWS: [(&str, &[&str]); 16] = [
+const ROWS: [(&str, &[&str]); 17] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
@@ -51,12 +55,13 @@ const ROWS: [(&str, &[&str]); 16] = [
     ("Rise", &["Off", "Slow", "Normal", "Fast"]),
     ("Sound", &["Ting", "Bell", "Pling", "Orb", "Off"]),
     ("Volume", &["Low", "Medium", "High"]),
+    ("Follow you", &["On", "Off"]),
 ];
 
 /// The settings menu: its groups and which settings each holds, in order.
 const MENU: [(&str, &[usize]); 4] = [
     ("DISPLAY", &[3, 4, 5, 10, 6, 7]),
-    ("FLOATING", &[9, 12, 13, 8]),
+    ("FLOATING", &[9, 16, 12, 13, 8]),
     ("NOTE", &[0, 1]),
     ("CHAT AND SOUND", &[2, 11, 14, 15]),
 ];
@@ -69,7 +74,7 @@ const SOUNDS: [(&str, f32, f32); 4] = [
     ("minecraft:entity.experience_orb.pickup", 1.0, 1.4),
 ];
 const VOLUMES: [f32; 3] = [0.8, 1.5, 2.5];
-const DEFAULTS: [u8; 16] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0, 2];
+const DEFAULTS: [u8; 17] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0, 2, 0];
 /// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
 /// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
 struct Theme {
@@ -109,10 +114,6 @@ const OPACITY: [f32; 4] = [0.4, 0.6, 0.8, 1.0];
 const COUNTS: [usize; 5] = [4, 6, 8, 10, 12];
 const SHOWN: [f32; 3] = [8.0, 14.0, 25.0];
 
-const PANEL: [f32; 4] = [4.0, 18.0, 172.0, 218.0];
-const ROW_H: f32 = 14.0;
-const ROWS_Y: f32 = 34.0;
-
 /// Comments the reader thread has fetched and the screen has not taken yet.
 static INBOX: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -123,6 +124,8 @@ static SOUND: AtomicBool = AtomicBool::new(false);
 /// F9 was pressed: the tick opens the settings menu (or closes it). And the ticks left before the
 /// second note of the sound.
 static MENU_KEY_HIT: AtomicBool = AtomicBool::new(false);
+/// B was pressed: the tick opens or closes the history panel.
+static HIST_KEY_HIT: AtomicBool = AtomicBool::new(false);
 static SECOND_NOTE: AtomicU8 = AtomicU8::new(0);
 const DISTANCE: [f64; 3] = [0.7, 1.0, 1.4];
 const RISE: [f64; 4] = [0.0, 0.06, 0.12, 0.2];
@@ -139,11 +142,13 @@ struct Bubble {
     /// Floating mode: where it hangs in the world (its centre when it appeared) and the way it
     /// faces (toward the player at that moment). It stays there, only drifting upward.
     spot: Option<(glam::DVec3, glam::DVec3)>,
+    /// The camera position when the spot was taken: with Follow on, the spot moves with the player.
+    anchor: glam::DVec3,
 }
 
 impl Bubble {
     fn new(name: String, text: String) -> Self {
-        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None, spot: None }
+        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None, spot: None, anchor: glam::DVec3::ZERO }
     }
 }
 
@@ -152,11 +157,15 @@ struct State {
     note_at: Option<Instant>,
     history: Vec<String>,
     loaded: bool,
-    settings: [u8; 16],
+    settings: [u8; 17],
     blocked: Vec<String>,
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
+    /// The history panel is open; `scroll` comments from the newest are skipped.
     panel: bool,
+    scroll: usize,
+    /// The last comments shown, newest first.
+    log: VecDeque<(String, String)>,
     /// Where each bubble was drawn last frame (GUI units), for taps.
     hits: Vec<(u64, [f32; 4])>,
     /// Touches that began on a bubble, so their moves and ends are taken too.
@@ -179,6 +188,8 @@ impl Default for State {
             pending: VecDeque::new(),
             shown: Vec::new(),
             panel: false,
+            scroll: 0,
+            log: VecDeque::new(),
             hits: Vec::new(),
             owned: Vec::new(),
             swallow: false,
@@ -229,7 +240,7 @@ fn load(game: &Game<'_>) {
     });
 }
 
-fn save_settings(game: &Game<'_>, settings: &[u8; 16]) {
+fn save_settings(game: &Game<'_>, settings: &[u8; 17]) {
     let text: Vec<String> = settings.iter().map(|n| n.to_string()).collect();
     write_file(data_file(game, "settings.txt"), &text.join(","));
 }
@@ -241,6 +252,10 @@ pub(super) fn key(game: &Game<'_>, key: &str, pressed: bool) {
     // F9 opens the settings menu, and closes it again from inside it.
     if key == game.native_mod_key(ID, MENU_KEY, DEFAULT_MENU_KEY) {
         MENU_KEY_HIT.store(true, Ordering::Relaxed);
+        return;
+    }
+    if game.native_playing() && key == game.native_mod_key(ID, HISTORY_KEY, DEFAULT_HISTORY_KEY) {
+        HIST_KEY_HIT.store(true, Ordering::Relaxed);
         return;
     }
     if game.native_playing() && key == game.native_mod_key(ID, KEY, DEFAULT_KEY) {
@@ -258,6 +273,13 @@ pub(super) fn tick(game: &mut Game<'_>) {
     let stale = STATE.with(|cell| cell.borrow().panel) && (!game.native_playing() || game.player.is_none());
     if stale {
         STATE.with(|cell| cell.borrow_mut().panel = false);
+    }
+    if HIST_KEY_HIT.swap(false, Ordering::Relaxed) && game.native_playing() {
+        STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            s.panel = !s.panel;
+            s.scroll = 0;
+        });
     }
     pointer_sync(game);
     let (kind, volume) = STATE.with(|cell| {
@@ -365,6 +387,15 @@ fn menu_tick(game: &mut Game<'_>) {
     for action in menu::take_actions() {
         match action {
             menu::Action::Live(i) if i < ROWS.len() => act(game, Act::Cycle(i)),
+            menu::Action::Live(100) => {
+                STATE.with(|cell| {
+                    let mut s = cell.borrow_mut();
+                    s.panel = true;
+                    s.scroll = 0;
+                });
+                let _ = game.options_key(winit::keyboard::KeyCode::Escape, None);
+                return;
+            }
             menu::Action::LiveTest => act(game, Act::Test),
             _ => {}
         }
@@ -581,6 +612,58 @@ fn clip_w(game: &Game<'_>, text: &str, max: f32) -> String {
     format!("{out}~")
 }
 
+/// Breaks a comment into lines that fit: the first line `first` wide, the rest `rest` wide, at
+/// most `max_lines`; what does not fit ends the last line with `~`.
+fn wrap(game: &Game<'_>, text: &str, first: f32, rest: f32, max_lines: usize) -> Vec<String> {
+    let limit = |n: usize| if n == 0 { first } else { rest };
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let mut word = word.to_owned();
+        loop {
+            let lim = limit(lines.len());
+            let trial = if cur.is_empty() { word.clone() } else { format!("{cur} {word}") };
+            if game.native_text_width(&trial) <= lim {
+                cur = trial;
+                break;
+            }
+            if !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+                continue;
+            }
+            // One word wider than a line: cut it where it stops fitting.
+            let mut cut = String::new();
+            let mut used = 0;
+            for c in word.chars() {
+                let next = format!("{cut}{c}");
+                if !cut.is_empty() && game.native_text_width(&next) > lim {
+                    break;
+                }
+                cut = next;
+                used += c.len_utf8();
+            }
+            lines.push(cut);
+            word = word[used..].to_owned();
+            if word.is_empty() {
+                break;
+            }
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    if lines.len() > max_lines {
+        lines.truncate(max_lines);
+        let last = lines.len() - 1;
+        let tail = format!("{}~", lines[last]);
+        lines[last] = clip_w(game, &tail, limit(last));
+    }
+    lines
+}
+
 fn name_color(name: &str) -> u32 {
     let hash = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     NAME_COLORS[(hash % NAME_COLORS.len() as u32) as usize]
@@ -657,7 +740,8 @@ fn assign_spots(game: &Game<'_>, s: &mut State) {
     let fwd = glam::DVec3::new(-yr.sin(), 0.0, yr.cos());
     let right = glam::DVec3::new(-yr.cos(), 0.0, -yr.sin());
     let distance = DISTANCE[usize::from(s.settings[12])];
-    let mut taken: Vec<glam::DVec3> = s.shown.iter().filter_map(|b| b.spot.map(|sp| sp.0)).collect();
+    let anchor = camera_pos(game).map_or(eye, |c| c.0);
+    let mut taken: Vec<glam::DVec3> = s.shown.iter().filter_map(|b| b.spot.map(|sp| sp.0 + (b.anchor - anchor) * -1.0)).collect();
     for b in &mut s.shown {
         if b.spot.is_some() {
             continue;
@@ -677,6 +761,7 @@ fn assign_spots(game: &Game<'_>, s: &mut State) {
         let toward = glam::DVec3::new(eye.x - best.x, 0.0, eye.z - best.z).normalize_or_zero();
         taken.push(best);
         b.spot = Some((best, toward));
+        b.anchor = anchor;
     }
 }
 
@@ -762,12 +847,18 @@ fn draw_floating(
     s.aim = aimed;
 }
 
-/// A bubble's size in the theme (unscaled).
+/// A bubble's size in the theme (unscaled); the text may have several lines.
 fn bubble_size(game: &Game<'_>, theme: u8, name: &str, text: &str) -> (f32, f32) {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let extra = 9.0 * (lines.len() - 1) as f32;
     if THEMES[usize::from(theme)].single {
-        (game.native_text_width(&format!("{name}: {text}")) + 10.0 + if THEMES[usize::from(theme)].icon { 10.0 } else { 0.0 }, 13.0)
+        let icon = if THEMES[usize::from(theme)].icon { 10.0 } else { 0.0 };
+        let first = game.native_text_width(&format!("{name}: {}", lines[0]));
+        let rest = lines[1..].iter().map(|l| game.native_text_width(l)).fold(0.0f32, f32::max);
+        (first.max(rest) + 10.0 + icon, 13.0 + extra)
     } else {
-        (game.native_text_width(name).max(game.native_text_width(text)) + 10.0, 22.0)
+        let widest = lines.iter().map(|l| game.native_text_width(l)).fold(game.native_text_width(name), f32::max);
+        (widest + 10.0, 22.0 + extra)
     }
 }
 
@@ -806,10 +897,15 @@ fn bubble_draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch, theme
             game.native_fill(batch, [x + 5.0, y + 7.0, 1.0, 3.0], 0xFF2FE6D0);
         }
         game.native_text(batch, &label, [x + 5.0 + icon, y + 2.5], name_color, true);
-        game.native_text(batch, text, [x + 5.0 + icon + lw, y + 2.5], t.text, true);
+        for (n, line) in text.split('\n').enumerate() {
+            let lx = if n == 0 { x + 5.0 + icon + lw } else { x + 5.0 + icon };
+            game.native_text(batch, line, [lx, y + 2.5 + 9.0 * n as f32], t.text, true);
+        }
     } else {
         game.native_text(batch, name, [x + 5.0, y + 3.0], name_color, true);
-        game.native_text(batch, text, [x + 5.0, y + 12.0], t.text, true);
+        for (n, line) in text.split('\n').enumerate() {
+            game.native_text(batch, line, [x + 5.0, y + 12.0 + 9.0 * n as f32], t.text, true);
+        }
     }
 }
 
@@ -826,6 +922,8 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         if let Ok(mut inbox) = INBOX.lock() {
             for (name, text) in inbox.drain(..) {
                 if !hidden(s, &name, &text) {
+                    s.log.push_front((name.clone(), text.clone()));
+                    s.log.truncate(LOG_MAX);
                     s.pending.push_back(Bubble::new(name, text));
                 }
             }
@@ -882,7 +980,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
         if s.settings[2] == 0 && !s.shown.is_empty() && matches!(game.screen, Screen::Playing | Screen::Chat) {
             let (theme, scale, opacity) = (s.settings[3], SIZES[usize::from(s.settings[4])], OPACITY[usize::from(s.settings[5])]);
             let (place, floating, colors) = (s.settings[8], s.settings[9] == 1, s.settings[10] == 0);
-            let max = 150.0f32.min(w * 0.45 / scale);
+            let max = 190.0f32.min(w * 0.55 / scale);
             if floating {
                 assign_spots(game, s);
             }
@@ -892,7 +990,11 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 .iter()
                 .map(|b| {
                     let name = clip_w(game, &b.name, max * 0.6);
-                    let text = clip_w(game, &b.text, max - 10.0 - if THEMES[usize::from(theme)].single { game.native_text_width(&format!("{name}: ")) + if THEMES[usize::from(theme)].icon { 10.0 } else { 0.0 } } else { 0.0 });
+                    let t = &THEMES[usize::from(theme)];
+                    let icon = if t.icon { 10.0 } else { 0.0 };
+                    let label = if t.single { game.native_text_width(&format!("{name}: ")) + icon } else { 0.0 };
+                    let rest = if t.single { icon } else { 0.0 };
+                    let text = wrap(game, &b.text, (max - 10.0 - label).max(30.0), (max - 10.0 - rest).max(30.0), 3).join("\n");
                     let size = bubble_size(game, theme, &name, &text);
                     let age = b.at.elapsed().as_secs_f32();
                     let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
@@ -903,10 +1005,17 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 .collect();
             if floating {
                 let rise = RISE[usize::from(s.settings[13])];
+                // With Follow on, a bubble keeps its place around the player as they walk.
+                let shift = if s.settings[16] == 0 { camera_pos(game).map(|c| c.0) } else { None };
                 let spots: Vec<(glam::DVec3, glam::DVec3)> = s
                     .shown
                     .iter()
-                    .filter_map(|b| b.spot.map(|(point, toward)| (point + glam::DVec3::Y * rise * f64::from(b.at.elapsed().as_secs_f32()), toward)))
+                    .filter_map(|b| {
+                        b.spot.map(|(point, toward)| {
+                            let moved = shift.map_or(glam::DVec3::ZERO, |now| now - b.anchor);
+                            (point + moved + glam::DVec3::Y * rise * f64::from(b.at.elapsed().as_secs_f32()), toward)
+                        })
+                    })
                     .collect();
                 if spots.len() == items.len() {
                     draw_floating(game, batch, s, &items, &spots, (theme, colors, scale));
@@ -950,6 +1059,8 @@ enum Act {
     Cycle(usize),
     Test,
     Close,
+    Older,
+    Newer,
 }
 
 struct Item {
@@ -962,19 +1073,18 @@ fn hit(rect: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= rect[0] && p[0] < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3]
 }
 
-fn items(settings: &[u8; 16]) -> Vec<Item> {
-    let mut out = Vec::new();
-    for (i, (_, values)) in ROWS.iter().enumerate() {
-        out.push(Item {
-            rect: [PANEL[0] + PANEL[2] - 76.0, ROWS_Y + i as f32 * ROW_H, 70.0, ROW_H - 2.0],
-            act: Act::Cycle(i),
-            label: values[usize::from(settings[i])].to_owned(),
-        });
-    }
-    let y = ROWS_Y + ROWS.len() as f32 * ROW_H + 4.0;
-    out.push(Item { rect: [PANEL[0] + 6.0, y, 76.0, 14.0], act: Act::Test, label: "Test chat".into() });
-    out.push(Item { rect: [PANEL[0] + PANEL[2] - 82.0, y, 76.0, 14.0], act: Act::Close, label: "Close".into() });
-    out
+/// The history panel: a column on the left, as high as the screen allows.
+fn panel_rect(w: f32, h: f32) -> [f32; 4] {
+    [6.0, 18.0, (w - 12.0).min(280.0), (h - 36.0).max(120.0)]
+}
+
+fn items(panel: [f32; 4]) -> Vec<Item> {
+    let [x, y, w, _] = panel;
+    vec![
+        Item { rect: [x + w - 48.0, y + 2.0, 44.0, 12.0], act: Act::Close, label: "Close".into() },
+        Item { rect: [x + w - 96.0, y + 2.0, 44.0, 12.0], act: Act::Older, label: "Older".into() },
+        Item { rect: [x + w - 144.0, y + 2.0, 44.0, 12.0], act: Act::Newer, label: "Newer".into() },
+    ]
 }
 
 fn act(game: &Game<'_>, action: Act) {
@@ -989,35 +1099,72 @@ fn act(game: &Game<'_>, action: Act) {
         }
         Act::Test => STATE.with(|cell| {
             let mut s = cell.borrow_mut();
-            for (name, text) in [("Nyx", "Hello from the Live Board!"), ("Viewer42", "nice build 🔥"), ("Steve", "what server is this?"), ("Alex", "first!")] {
+            for (name, text) in [("Nyx", "Hello from the Live Board!"), ("Viewer42", "nice build 🔥"), ("Steve", "what server is this? I have been watching for a while and the builds look really good, how long did it take you?"), ("Alex", "first!")] {
+                s.log.push_front((name.to_owned(), text.to_owned()));
+                s.log.truncate(LOG_MAX);
                 s.pending.push_back(Bubble::new(name.to_owned(), text.to_owned()));
             }
         }),
         Act::Close => STATE.with(|cell| cell.borrow_mut().panel = false),
+        Act::Older => scroll_log(3, true),
+        Act::Newer => scroll_log(3, false),
     }
 }
 
+/// Moves the history list `by` comments toward the older ones (or back toward the newest).
+fn scroll_log(by: usize, older: bool) {
+    STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        let last = s.log.len().saturating_sub(1);
+        s.scroll = if older { (s.scroll + by).min(last) } else { s.scroll.saturating_sub(by) };
+    });
+}
+
+/// The history panel: the last comments in full, newest first, each wrapped to the panel.
 fn draw_panel(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
-    let settings = STATE.with(|cell| cell.borrow().settings);
-    soft(game, batch, [PANEL[0] - 1.0, PANEL[1] - 1.0, PANEL[2] + 2.0, PANEL[3] + 2.0], 0xB05A90E0);
-    soft(game, batch, PANEL, 0xD00E1218);
-    game.native_fill(batch, [PANEL[0] + 1.0, PANEL[1] + 1.0, PANEL[2] - 2.0, 12.0], 0xE01C2838);
-    game.native_text(batch, "Live Board", [PANEL[0] + 6.0, PANEL[1] + 3.0], 0x9CC8FF, true);
-    let link = if LINKED.load(Ordering::Relaxed) { "TikTok: connected" } else { "TikTok: not found" };
-    let lw = game.native_text_width(link);
-    game.native_text(batch, link, [PANEL[0] + PANEL[2] - lw - 6.0, PANEL[1] + 3.0], if LINKED.load(Ordering::Relaxed) { 0x8BEA7A } else { 0xFFB36B }, true);
-    for (i, (label, _)) in ROWS.iter().enumerate() {
-        game.native_text(batch, label, [PANEL[0] + 6.0, ROWS_Y + i as f32 * ROW_H + 3.0], 0xB8C0CC, true);
-    }
-    for item in items(&settings) {
-        let [x, y, w, h] = item.rect;
-        let main = matches!(item.act, Act::Test | Act::Close);
-        soft(game, batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xC0000000);
-        soft(game, batch, [x, y, w, h], if main { 0xE03A78E8 } else { 0xC0222830 });
-        game.native_fill(batch, [x + 2.0, y, w - 4.0, 1.0], 0x30FFFFFF);
+    let panel = panel_rect(batch.width, batch.height);
+    let [x, y, w, h] = panel;
+    soft(game, batch, [x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xB05A90E0);
+    soft(game, batch, panel, 0xE00E1218);
+    game.native_fill(batch, [x + 1.0, y + 1.0, w - 2.0, 14.0], 0xE01C2838);
+    game.native_text(batch, "Chat history", [x + 6.0, y + 4.0], 0x9CC8FF, true);
+    for item in items(panel) {
+        let [ix, iy, iw, ih] = item.rect;
+        let main = item.act == Act::Close;
+        soft(game, batch, [ix - 1.0, iy - 1.0, iw + 2.0, ih + 2.0], 0xC0000000);
+        soft(game, batch, [ix, iy, iw, ih], if main { 0xE03A78E8 } else { 0xC0222830 });
         let tw = game.native_text_width(&item.label);
-        game.native_text(batch, &item.label, [x + (w - tw) / 2.0, y + (h - 8.0) / 2.0], 0xFFFFFF, true);
+        game.native_text(batch, &item.label, [ix + (iw - tw) / 2.0, iy + (ih - 8.0) / 2.0], 0xFFFFFF, true);
     }
+    let (scroll, log): (usize, Vec<(String, String)>) = STATE.with(|cell| {
+        let s = cell.borrow();
+        (s.scroll, s.log.iter().skip(s.scroll).take(30).cloned().collect())
+    });
+    if log.is_empty() {
+        game.native_text(batch, "No comments yet.", [x + 6.0, y + 22.0], 0xB8C0CC, true);
+        return;
+    }
+    let (mut ty, bottom) = (y + 20.0, y + h - 4.0);
+    let width = w - 14.0;
+    for (name, text) in &log {
+        let label = format!("{name}: ");
+        let lw = game.native_text_width(&label);
+        let lines = wrap(game, text, width - lw, width - 6.0, 6);
+        let block = lines.len() as f32 * 10.0 + 3.0;
+        if ty + block > bottom {
+            break;
+        }
+        game.native_text(batch, &label, [x + 6.0, ty], name_color(name), true);
+        for (n, line) in lines.iter().enumerate() {
+            let lx = if n == 0 { x + 6.0 + lw } else { x + 12.0 };
+            game.native_text(batch, line, [lx, ty + 10.0 * n as f32], 0xFFFFFF, true);
+        }
+        ty += block;
+    }
+    let total = STATE.with(|cell| cell.borrow().log.len());
+    let note = format!("{}/{}", scroll + 1, total);
+    let nw = game.native_text_width(&note);
+    game.native_text(batch, &note, [x + w - nw - 6.0, y + h - 11.0], 0x8090A0, true);
 }
 
 // ---------------------------------------------------------------------------- the pointer
@@ -1049,15 +1196,15 @@ fn touch_at(game: &mut Game<'_>, id: u64, phase: winit::event::TouchPhase, loc: 
     let Some(b) = game.gui_scale() else { return 0 };
     let p = [loc[0] as f32 / b.scale, loc[1] as f32 / b.scale];
     if STATE.with(|cell| cell.borrow().panel) {
+        let panel = panel_rect(b.width, b.height);
         if phase != TouchPhase::Started {
             // The rest of a press that began on the panel is the panel's too.
-            return u8::from(hit(PANEL, p));
+            return u8::from(hit(panel, p));
         }
-        if !hit(PANEL, p) {
+        if !hit(panel, p) {
             return 0;
         }
-        let settings = STATE.with(|cell| cell.borrow().settings);
-        if let Some(item) = items(&settings).iter().find(|item| hit(item.rect, p)) {
+        if let Some(item) = items(panel).iter().find(|item| hit(item.rect, p)) {
             act(game, item.act);
         }
         return 1;
@@ -1147,6 +1294,16 @@ pub(super) fn mouse(game: &mut Game<'_>, event: &winit::event::WindowEvent, real
                 }
                 None => false,
             }
+        }
+        WindowEvent::MouseWheel { delta, .. } if panel => {
+            let dy = match delta {
+                winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+                winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 30.0,
+            };
+            if dy != 0.0 {
+                scroll_log(1, dy < 0.0);
+            }
+            true
         }
         _ => false,
     }
