@@ -465,6 +465,12 @@ impl Game<'_> {
                 m.position.z + z * yaw.cos(),
             );
         }
+        if matches!(&*m.kind.id, "minecraft:player" | "minecraft:mannequin") {
+            // A player carried on another's head: the default attachment, the
+            // top of its box (1.8), less the rider's own 0.6.
+            let a = horizon_client::mobs::riders::passenger_attachment(m);
+            at = Vec3::new(m.position.x + a[0], m.position.y + a[1] - 0.6, m.position.z + a[2]);
+        }
         // AbstractHorse.getPassengerAttachmentPoint: the rider slides back and
         // up while the horse rears.
         let rear = equine::rear_offset(m);

@@ -760,6 +760,9 @@ pub struct Catalog {
     search_worker: Option<mpsc::Receiver<Result<Vec<Project>, String>>>,
     icon_worker: Option<mpsc::Receiver<IconData>>,
     searches: crate::search_queue::Queue<(Page, browser::SourceId, String, usize), Vec<Project>>,
+    /// Catalog pages whose first list is fetched in the background at start, so the page shows
+    /// it at once when opened.
+    prefetch: Vec<Page>,
 }
 #[derive(Clone)]
 pub struct LocalItem {
@@ -831,6 +834,7 @@ impl Catalog {
             search_worker: None,
             icon_worker: None,
             searches: crate::search_queue::Queue::new(),
+            prefetch: vec![Page::Packs, Page::Mods],
         };
         crate::updater::check_in_background();
         result.refresh(home);
@@ -1615,6 +1619,19 @@ impl Catalog {
                     Err(error) => self.status = error,
                 }
             }
+        }
+        // Idle and away from the catalogs: fetch the first list of the next page in the
+        // list, once. The cache keeps it for when the page opens.
+        if !self.page.is_catalog()
+            && !self.busy()
+            && self.search_worker.is_none()
+            && let Some(page) = self.prefetch.pop()
+        {
+            let source = match page {
+                Page::Packs => browser::SourceId::Modrinth,
+                _ => browser::SourceId::Horizon,
+            };
+            let _ = self.searches.request((page, source, String::new(), 0), false);
         }
         self.start_search();
     }

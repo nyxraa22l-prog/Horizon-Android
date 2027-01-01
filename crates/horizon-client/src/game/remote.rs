@@ -4039,6 +4039,25 @@ impl Game<'_> {
                         .or_else(|| if p.clocks.len() == 1 { p.clocks.first() } else { None })
                         .cloned()
                 };
+                {
+                    // The clock sync, for a server whose sky drifts from the Java client's:
+                    // the first packets, then one in sixty, and every one with no clock taken.
+                    static SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let n = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if n < 12 || n % 60 == 0 || clock.is_none() {
+                        let list: Vec<String> = p
+                            .clocks
+                            .iter()
+                            .map(|c| format!("{}:{}:{}", c.clock, c.total_ticks, c.rate))
+                            .collect();
+                        log::info!(
+                            "SetTime #{n}: game {} clocks [{}] taken {:?}",
+                            p.game_time,
+                            list.join(" "),
+                            clock.as_ref().map(|c| c.clock)
+                        );
+                    }
+                }
                 if let Some(c) = clock {
                     self.world.day_time = c.total_ticks;
                     if let Some(r) = self.remote.as_mut() {

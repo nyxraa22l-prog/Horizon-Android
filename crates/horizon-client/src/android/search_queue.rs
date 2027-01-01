@@ -1,4 +1,5 @@
-//! One background search, latest pending request, and a small short-lived cache.
+//! One background search, latest pending request, and a small cache (ten minutes, so a list
+//! fetched at start is still there when its page opens).
 use std::time::{Duration, Instant};
 
 pub struct Queue<K, V> {
@@ -16,7 +17,7 @@ impl<K: Clone + PartialEq, V: Clone> Queue<K, V> {
     }
     pub fn request(&mut self, key: K, refresh: bool) -> Option<V> {
         self.cache
-            .retain(|(k, at, _)| (!refresh || *k != key) && at.elapsed() < Duration::from_secs(30));
+            .retain(|(k, at, _)| (!refresh || *k != key) && at.elapsed() < Duration::from_secs(600));
         if let Some((_, _, value)) = self.cache.iter().find(|(k, _, _)| *k == key) {
             self.wanted = None;
             return Some(value.clone());
@@ -121,7 +122,7 @@ mod tests {
         q.request(1, false);
         q.take_next();
         q.finish(Some(9));
-        q.cache[0].1 = Instant::now() - Duration::from_secs(31);
+        q.cache[0].1 = Instant::now() - Duration::from_secs(601);
         assert_eq!(q.request(1, false), None);
         assert_eq!(q.take_next(), Some(1));
     }

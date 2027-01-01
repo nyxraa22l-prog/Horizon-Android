@@ -1402,7 +1402,8 @@ pub(super) fn begin(game: &mut Game<'_>, alpha: f64) {
                                 || (c.effect_active("use_keyframes_v2", t)
                                     && !c.effect_active("keep_arm_tuning", t))
                         });
-                        let factor = if owns && suppress_tuning { 1. - weight } else { 1. };
+                        // While the hand editor is open the arm tuning always shows, so editing it is seen.
+                        let factor = if owns && suppress_tuning && !s.edit_mode { 1. - weight } else { 1. };
                         let frame=s.active.as_ref().map_or_else(
                             ||punchy_engine::attachments::sample_frame(&skeleton,left,None,1.,true),
                             |p|p.frame(&skeleton,left,s.main_left,s.offhand_item,s.render_alpha));
@@ -1925,6 +1926,9 @@ fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, field
     ];
     for (n, (label, code)) in tools.into_iter().enumerate() {
         items.push(EditItem { rect: [rx, 28.0 + n as f32 * 23.0, 90.0, 20.0], act: Some(EditAct::Code(code)), label, value: None, on: false });
+    }
+    if fields.is_empty() && tab == 1 && part == "Arm" {
+        items.push(EditItem { rect: [6.0, 36.0, 190.0, 32.0], act: None, label: "Arm has no rotation. Set Part: Item.".into(), value: None, on: false });
     }
     items.push(EditItem { rect: [(w - 110.0) / 2.0, h - 28.0, 110.0, 22.0], act: Some(EditAct::Done), label: "Done".into(), value: None, on: false });
     items
