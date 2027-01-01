@@ -1110,6 +1110,26 @@ pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     u32::from(a) << 24 | u32::from(b) << 16 | u32::from(g) << 8 | u32::from(r)
 }
 impl HudBatch {
+    /// A copy of what is drawn so far, to draw again in a later frame without building it again.
+    /// The atlas patches and the text profiles were handled when it was first built, so the copy
+    /// leaves them out.
+    pub fn copy_drawn(&self) -> Self {
+        Self {
+            vertices: self.vertices.clone(),
+            scale: self.scale,
+            width: self.width,
+            height: self.height,
+            patches: Vec::new(),
+            blends: self.blends.clone(),
+            end_portal: self.end_portal,
+            glint_alpha: self.glint_alpha,
+            game_time: self.game_time,
+            blur_at: self.blur_at,
+            inline_profiles: Vec::new(),
+            backdrop: self.backdrop.clone(),
+            glyph_scratch: Vec::new(),
+        }
+    }
     /// Window.calculateScale: the largest scale keeping >= 320x240 GUI pixels,
     /// capped by the GUI Scale option (0 = auto).
     pub fn new(window: [u32; 2]) -> Self {

@@ -655,6 +655,11 @@ pub(super) fn tick_mut(game: &mut Game<'_>) {
     if !game.native_on(ID) || !game.native_window() || !game.native_playing() || game.player.is_none() {
         return;
     }
+    // The schematics folder is there from the first frame, so files can be put in it before the panel is opened.
+    static FOLDER: std::sync::Once = std::sync::Once::new();
+    FOLDER.call_once(|| {
+        let _ = dir();
+    });
     // One panel at a time: this panel opening closes the hand editor.
     let opened = STATE.with(|cell| {
         let mut s = cell.borrow_mut();

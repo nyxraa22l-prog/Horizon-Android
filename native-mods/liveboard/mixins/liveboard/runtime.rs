@@ -202,6 +202,8 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     /// The world camera and field of view of the last frame, from the FOV hook.
     static CAMERA: Cell<Option<([f64; 3], f32, f32)>> = Cell::new(None);
+    /// The field of view just before a zoom began (see `camera_pos`).
+    static FOV_BASE: Cell<f32> = Cell::new(0.0);
 }
 
 fn data_file(game: &Game<'_>, name: &str) -> PathBuf {
@@ -685,6 +687,16 @@ fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32, f64, f64)> {
         Some((cam, fov, partial)) => (glam::DVec3::from_array(cam), fov, partial),
         None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0, 1.0),
     };
+    // A zoom narrows the view and would push a bubble off the screen: while one is on, the bubbles
+    // keep the field of view the player had just before it, so they stay where they were.
+    let fov = FOV_BASE.with(|base| {
+        if game.native_zoom_now().is_some() && base.get() >= 1.0 {
+            base.get()
+        } else {
+            base.set(fov);
+            fov
+        }
+    });
     // This frame's own camera, set before the HUD is drawn (the FOV hook comes a frame later).
     Some(match game.mods_view {
         Some((c, yaw, pitch, partial)) => (glam::DVec3::from_array(c), fov, partial, f64::from(yaw), f64::from(pitch)),
@@ -1018,6 +1030,10 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                     })
                     .collect();
                 if spots.len() == items.len() {
+                    // Bubbles in the world move with the camera: the HUD is built every frame while they show.
+                    if !items.is_empty() {
+                        crate::game::HUD_EVERY_FRAME.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     draw_floating(game, batch, s, &items, &spots, (theme, colors, scale));
                 }
                 return;

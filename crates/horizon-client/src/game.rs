@@ -770,6 +770,18 @@ impl Options {
         Ok(Some(o))
     }
 }
+/// A mod that puts things on the screen by where they are in the world asks for the HUD to be
+/// built every frame by setting this while it draws.
+pub(crate) static HUD_EVERY_FRAME: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct HudCache {
+    batch: HudBatch,
+    built: std::time::Instant,
+    size: [u32; 2],
+    animated: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Playing,
@@ -2428,6 +2440,8 @@ struct Game<'a> {
     scope_scale: f32,
     /// Duration of the last frame in ticks (GUI easing).
     frame_ticks: f32,
+    /// The last HUD built, to draw again (see `hud_cached`).
+    hud_cache: Option<HudCache>,
     title: Option<Title>,
     /// Armor slots: head, chest, legs, feet.
     armor: [Option<ItemStack>; 4],
@@ -8056,6 +8070,35 @@ impl Game<'_> {
             [0.0; 2]
         }
     }
+    /// The HUD, built about 30 times a second while playing and drawn again from the last build in
+    /// between (most of it does not change from one frame to the next, and at 90 frames a second
+    /// building it took a third of the frame). A mod that moves things with the camera says so with
+    /// `HUD_EVERY_FRAME`, and then it is built every frame. Menus and slower frames build each time.
+    fn hud_cached(&mut self, size: [u32; 2]) -> HudBatch {
+        const EVERY: std::time::Duration = std::time::Duration::from_millis(25);
+        let playing = self.screen == Screen::Playing
+            && self.player.is_some()
+            && self.title.is_none()
+            && !self.pause
+            && !self.dialog_open();
+        if playing
+            && let Some(cache) = &self.hud_cache
+            && cache.size == size
+            && !cache.animated
+            && cache.built.elapsed() < EVERY
+        {
+            return cache.batch.copy_drawn();
+        }
+        let batch = self.hud(size);
+        let animated = HUD_EVERY_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed);
+        self.hud_cache = playing.then(|| HudCache {
+            batch: batch.copy_drawn(),
+            built: std::time::Instant::now(),
+            size,
+            animated,
+        });
+        batch
+    }
     fn hud(&mut self, size: [u32; 2]) -> HudBatch {
         #[cfg(target_os = "android")]
         if let Some(batch) = self.smartf3_hud(size) {
@@ -10794,28 +10837,43 @@ impl Game<'_> {
                     v.intersects(o - glam::Vec3::ONE, o + glam::Vec3::splat(2.0))
                 })
             };
+            // Like mobs, a block entity far away is not drawn: 64 blocks as in the
+            // game, less for a small render distance, half of it on battery saver.
+            let range = if self.settings.horizon.battery {
+                32.0
+            } else {
+                (self.settings.render_distance as f64 * 16.0).clamp(24.0, 64.0)
+            };
+            let range_sq = range * range;
+            let near = |p: &[i32; 3]| {
+                let d = glam::DVec3::new(f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5)
+                    - camera;
+                d.length_squared() <= range_sq
+            };
             let visible =
                 r.visible_block_entities(self.settings.chunk_fade)
                     .filter(|(p, state)| {
                         self.res.block_entity_render().renders(*state)
-                            && (off_screen(*state) || in_view(p))
+                            && (off_screen(*state) || (near(p) && in_view(p)))
                     });
-            if self.entity_culler.is_some() || self.pack_ids.is_some() {
-                for block in visible {
-                    let start = out.len();
-                    self.mark_block_entity(start, block.1);
+            horizon_client::spans::time("block_entities", || {
+                if self.entity_culler.is_some() || self.pack_ids.is_some() {
+                    for block in visible {
+                        let start = out.len();
+                        self.mark_block_entity(start, block.1);
+                        self.res
+                            .block_entity_render()
+                            .render(&scene, std::iter::once(block), &mut out);
+                        if !off_screen(block.1) && self.entity_culler.is_some() {
+                            self.cull_entity_vertices(&mut out, start);
+                        }
+                    }
+                } else {
                     self.res
                         .block_entity_render()
-                        .render(&scene, std::iter::once(block), &mut out);
-                    if !off_screen(block.1) && self.entity_culler.is_some() {
-                        self.cull_entity_vertices(&mut out, start);
-                    }
+                        .render(&scene, visible, &mut out);
                 }
-            } else {
-                self.res
-                    .block_entity_render()
-                    .render(&scene, visible, &mut out);
-            }
+            });
             // Mod block entities: their mods draw them (`native_block_entity_submit`),
             // culled by the bounds they give.
             let mods = r
@@ -15339,7 +15397,7 @@ impl Game<'_> {
         } else {
             Vec::new()
         };
-        let mut hud = horizon_client::spans::time("hud", || self.hud(size));
+        let mut hud = horizon_client::spans::time("hud", || self.hud_cached(size));
         #[cfg(target_os = "android")]
         {
             self.pad.touch.auxiliary_only =
@@ -19039,6 +19097,7 @@ impl<'a> Game<'a> {
             frame_clock: Default::default(),
             scope_scale: 0.5,
             frame_ticks: 0.0,
+            hud_cache: None,
             title: None,
             armor: [None, None, None, None],
             offhand: None,
