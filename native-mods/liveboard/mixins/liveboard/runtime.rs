@@ -222,6 +222,8 @@ thread_local! {
     static CAMERA: Cell<Option<([f64; 3], f32, f32)>> = Cell::new(None);
     /// The field of view just before a zoom began (see `camera_pos`).
     static FOV_BASE: Cell<f32> = Cell::new(0.0);
+    /// When the game last asked for the bubbles drawn in the world (if never, the screen draws them).
+    static WORLD_SEEN: Cell<Option<Instant>> = Cell::new(None);
 }
 
 fn data_file(game: &Game<'_>, name: &str) -> PathBuf {
@@ -334,7 +336,12 @@ pub(super) fn attack(game: &mut Game<'_>) -> bool {
     if !game.native_on(ID) || !game.native_playing() || STATE.with(|cell| cell.borrow().panel) {
         return false;
     }
-    let aimed = game.gui_scale().and_then(|b| bubble_at([b.width / 2.0, b.height / 2.0]));
+    let (floating, aim) = STATE.with(|cell| {
+        let s = cell.borrow();
+        (s.settings[9] == 1 && s.settings[2] == 0, s.aim)
+    });
+    // Floating bubbles break only under the crosshair; the screen ones also by centre of the screen.
+    let aimed = if floating { (aim != 0).then_some(aim) } else { game.gui_scale().and_then(|b| bubble_at([b.width / 2.0, b.height / 2.0])) };
     match aimed {
         Some(id) => {
             pop(id);
@@ -807,6 +814,95 @@ fn update_follow(game: &Game<'_>, s: &mut State) {
     }
 }
 
+/// The bubbles' centres and the way they face, for this frame.
+fn spots_now(game: &Game<'_>, s: &mut State) -> Option<Vec<(glam::DVec3, glam::DVec3)>> {
+    update_follow(game, s);
+    let rise = RISE[usize::from(s.settings[13])];
+    let mode = s.settings[16];
+    let (cam, _, _, _, _) = camera_pos(game)?;
+    Some(
+        s.shown
+            .iter()
+            .filter_map(|b| {
+                let (point, toward) = b.spot?;
+                let t = f64::from(b.at.elapsed().as_secs_f32());
+                let bob = glam::DVec3::Y * (rise * t + 0.05 * (t * 1.4 + (b.id % 13) as f64).sin());
+                Some(match (mode, s.view) {
+                    (0, Some((yaw, pitch))) => {
+                        let (r, u, f) = view_basis(yaw, pitch);
+                        let at = cam + r * b.local.x + u * b.local.y + f * b.local.z + bob;
+                        let to = glam::DVec3::new(cam.x - at.x, 0.0, cam.z - at.z).normalize_or_zero();
+                        (at, to)
+                    }
+                    (1, _) => (point + b.off + bob, toward),
+                    _ => (point + bob, toward),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// True while the game is asking for world drawing (the bubbles are then drawn there, so they
+/// zoom and move like the world does; otherwise the screen draws them).
+fn world_active() -> bool {
+    WORLD_SEEN.with(|c| c.get()).is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+}
+
+/// Called by the game once a frame while the world is drawn: the floating bubbles as camera-facing
+/// name-tag text in world coordinates, one line of text each on its own background, and which one
+/// the crosshair is on (the only way to break one).
+pub(super) fn world(game: &Game<'_>, primitives: &mut horizon_client::world_primitives::WorldPrimitives) {
+    WORLD_SEEN.with(|c| c.set(Some(Instant::now())));
+    if !game.native_on(ID) || !game.native_playing() {
+        return;
+    }
+    load(game);
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let s = &mut *guard;
+        if s.settings[2] != 0 || s.settings[9] != 1 || s.shown.is_empty() || !matches!(game.screen, Screen::Playing | Screen::Chat) {
+            s.aim = 0;
+            return;
+        }
+        assign_spots(game, s);
+        let Some(spots) = spots_now(game, s) else { return };
+        let Some((cam, _, _, yaw, pitch)) = camera_pos(game) else { return };
+        let (right, up, fwd) = view_basis(yaw, pitch);
+        let (colors, scale, opacity) = (s.settings[10] == 0, SIZES[usize::from(s.settings[4])], OPACITY[usize::from(s.settings[5])]);
+        let shown_for = SHOWN[usize::from(s.settings[7])];
+        let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
+        let mut aimed: Option<(f64, u64)> = None;
+        for (b, (point, _)) in s.shown.iter().zip(&spots) {
+            let age = b.at.elapsed().as_secs_f32();
+            let pop = b.pop.map_or(0.0, |t| (t.elapsed().as_secs_f32() / 0.25).min(1.0));
+            let k = (((life - age) / 1.5).min(1.0).min(age / 0.2 + 0.01) * opacity * (1.0 - pop)).clamp(0.0, 1.0);
+            let alpha = ((k * 255.0) as u32) << 24;
+            let grow = if s.aim == b.id { 1.12 } else { 1.0 };
+            let ts = scale * grow * (1.0 - 0.5 * pop);
+            let name = clip_w(game, &b.name, 90.0);
+            let mut lines: Vec<(String, u32)> = vec![(name.clone(), if colors { name_color(&name) } else { 0x9CC8FF })];
+            lines.extend(wrap(game, &b.text, 150.0, 150.0, 6).into_iter().map(|l| (l, 0xFFFFFF)));
+            let lh = 0.27 * f64::from(ts);
+            let n = lines.len();
+            let widest = lines.iter().map(|(l, _)| game.native_text_width(l)).fold(0.0f32, f32::max);
+            for (i, (text, rgb)) in lines.into_iter().enumerate() {
+                let y = point.y + (n as f64 - 1.0) / 2.0 * lh - i as f64 * lh;
+                primitives.text([point.x, y, point.z], text, alpha | rgb, ts).background();
+            }
+            if pop == 0.0 {
+                let rel = *point - cam;
+                let depth = rel.dot(fwd);
+                let half_w = f64::from(widest) * 0.0125 * f64::from(ts) + 0.05;
+                let half_h = n as f64 * lh / 2.0 + 0.05;
+                if depth > 0.3 && rel.dot(right).abs() <= half_w && rel.dot(up).abs() <= half_h && aimed.is_none_or(|(d, _)| depth < d) {
+                    aimed = Some((depth, b.id));
+                }
+            }
+        }
+        s.aim = aimed.map_or(0, |(_, id)| id);
+    });
+}
+
 /// Gives each floating bubble that has none yet its own spot: on an arc around the player, to the
 /// left or right of where they look (the middle is left clear), 2.4 to 5.6 blocks away, at its own
 /// height, and not on top of another one. The panel faces the player as it was when it appeared.
@@ -1059,6 +1155,9 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
             let (theme, scale, opacity) = (s.settings[3], SIZES[usize::from(s.settings[4])], OPACITY[usize::from(s.settings[5])]);
             let (place, floating, colors) = (s.settings[8], s.settings[9] == 1, s.settings[10] == 0);
             let max = 190.0f32.min(w * 0.55 / scale);
+            if floating && world_active() {
+                return;
+            }
             if floating {
                 assign_spots(game, s);
             }
@@ -1082,29 +1181,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 })
                 .collect();
             if floating {
-                update_follow(game, s);
-                let rise = RISE[usize::from(s.settings[13])];
-                let mode = s.settings[16];
-                let Some((cam, _, _, _, _)) = camera_pos(game) else { return };
-                let spots: Vec<(glam::DVec3, glam::DVec3)> = s
-                    .shown
-                    .iter()
-                    .filter_map(|b| {
-                        let (point, toward) = b.spot?;
-                        let t = f64::from(b.at.elapsed().as_secs_f32());
-                        let bob = glam::DVec3::Y * (rise * t + 0.05 * (t * 1.4 + (b.id % 13) as f64).sin());
-                        Some(match (mode, s.view) {
-                            (0, Some((yaw, pitch))) => {
-                                let (r, u, f) = view_basis(yaw, pitch);
-                                let at = cam + r * b.local.x + u * b.local.y + f * b.local.z + bob;
-                                let to = glam::DVec3::new(cam.x - at.x, 0.0, cam.z - at.z).normalize_or_zero();
-                                (at, to)
-                            }
-                            (1, _) => (point + b.off + bob, toward),
-                            _ => (point + bob, toward),
-                        })
-                    })
-                    .collect();
+                let Some(spots) = spots_now(game, s) else { return };
                 if spots.len() == items.len() {
                     // Bubbles in the world move with the camera: the HUD is built every frame while they show.
                     if !items.is_empty() {
@@ -1308,6 +1385,13 @@ fn touch_at(game: &mut Game<'_>, id: u64, phase: winit::event::TouchPhase, loc: 
             STATE.with(|cell| cell.borrow_mut().owned.retain(|o| *o != id));
         }
         return u8::from(ours);
+    }
+    // Floating bubbles are not touched: only the crosshair breaks them.
+    if STATE.with(|cell| {
+        let s = cell.borrow();
+        s.settings[9] == 1 && s.settings[2] == 0
+    }) {
+        return 0;
     }
     match bubble_at(p) {
         Some(bubble) => {

@@ -9769,8 +9769,8 @@ fn mix_color(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// English or Indonesian text for strings that are built at run time.
-const WHATS_NEW_EN: &str = "New: Live Board floating comments follow your view (View / Player / World)\nNew: comments up to 6 lines, history on B\nNew: built-in LumiNyx shader\nNew: Punchy edits both hands and all items at once\nFaster: performance update (lighter HUD, chests and block entities only near you)\nFixed: Litematica folder appears right away, zoom no longer pushes comments away";
-const WHATS_NEW_ID: &str = "Baru: komentar melayang Live Board ikut pandangan (View / Player / World)\nBaru: komentar sampai 6 baris, riwayat di tombol B\nBaru: shader bawaan LumiNyx\nBaru: Punchy bisa edit dua tangan dan semua item sekaligus\nLebih cepat: update performa (HUD lebih ringan, chest dan block entity hanya yang dekat)\nPerbaikan: folder Litematica langsung ada, zoom tidak bikin komentar menjauh";
+const WHATS_NEW_EN: &str = "New: Live Board comments float in the world and follow your view (View / Player / World)\nNew: comments up to 6 lines, break them only with the crosshair, history on B\nNew: built-in LumiNyx shader\nNew: Punchy edits both hands (Main / Off / Both) and all items (Applies: All)\nPunchy: if an item was edited on its own before, press Reset tab first so All works\nFaster: performance update (lighter HUD, chests and block entities only near you)\nFixed: Litematica folder appears right away";
+const WHATS_NEW_ID: &str = "Baru: komentar Live Board melayang di dunia dan ikut pandangan (View / Player / World)\nBaru: komentar sampai 6 baris, hancurkan hanya dengan crosshair, riwayat di tombol B\nBaru: shader bawaan LumiNyx\nBaru: Punchy bisa edit dua tangan (Main / Off / Both) dan semua item (Applies: All)\nPunchy: kalau item pernah diedit sendiri, tekan Reset tab dulu supaya All berlaku\nLebih cepat: update performa (HUD lebih ringan, chest dan block entity hanya yang dekat)\nPerbaikan: folder Litematica langsung ada";
 
 fn loc(en: &str, id: &str) -> String {
     let text = if horizon_client::ui_theme::i18n::indonesian() {

@@ -16,7 +16,7 @@ android {
         minSdk providers.gradleProperty('minSdk').getOrElse('28').toInteger()
         targetSdk 35
         versionCode providers.gradleProperty('devVersionCode').getOrElse('31').toInteger()
-        versionName providers.gradleProperty('releaseVersion').getOrElse('1.1.1') + (providers.gradleProperty('devVersionCode').isPresent() && !providers.gradleProperty('releaseVersion').isPresent() ? '-dev.' + providers.gradleProperty('devBuild').get() : '')
+        versionName providers.gradleProperty('releaseVersion').getOrElse('1.1.2') + (providers.gradleProperty('devVersionCode').isPresent() && !providers.gradleProperty('releaseVersion').isPresent() ? '-dev.' + providers.gradleProperty('devBuild').get() : '')
         ndk { abiFilters providers.gradleProperty('abi').get() }
     }
     signingConfigs {
