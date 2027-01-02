@@ -79,6 +79,8 @@ pub(super) struct Launcher {
     pub(super) launching: bool,
     pub(super) launch_pending_tick: bool,
     pub(super) diagnostics_modal_open: bool,
+    /// The "what's new" note: shown once after an update, then the version is remembered.
+    pub(super) whats_new_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
 }
@@ -142,6 +144,7 @@ impl Launcher {
                 );
             }
         });
+        let whats_new_open = std::fs::read_to_string(home.join("whatsnew-seen.txt")).map_or(true, |seen| seen.trim() != crate::updater::CURRENT_VERSION);
         let mut catalog = Catalog::new(&home);
         // Warm the built-in mods' icons in the background so the Mods tab opens ready.
         catalog.fetch_icons(&home);
@@ -287,6 +290,7 @@ impl Launcher {
             launching: false,
             launch_pending_tick: false,
             diagnostics_modal_open: false,
+            whats_new_open,
             focus: None,
             diagnostic_export: None,
         }
@@ -477,7 +481,9 @@ impl Launcher {
             self.anim.intro_done = true;
             return;
         }
-        if self.diagnostics_modal_open {
+        if self.whats_new_open {
+            self.close_whats_new();
+        } else if self.diagnostics_modal_open {
             self.diagnostics_modal_open = false;
         } else if self.exit_confirmation {
             self.exit_confirmation = false;

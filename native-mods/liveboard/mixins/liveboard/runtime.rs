@@ -38,7 +38,7 @@ const MIN_SHOWN: f32 = 1.2;
 const NAME_COLORS: [u32; 8] = [0xFF6B6B, 0xFFB36B, 0xFFE36B, 0x8BEA7A, 0x6BE3D6, 0x6BA8FF, 0xB28BFF, 0xFF8BD0];
 
 /// The settings: a row each, its label and the values it cycles through.
-const ROWS: [(&str, &[&str]); 17] = [
+const ROWS: [(&str, &[&str]); 18] = [
     ("Note", &["On", "Off"]),
     ("Note time", &["5 s", "9 s", "15 s"]),
     ("Chat", &["On", "Off"]),
@@ -55,13 +55,14 @@ const ROWS: [(&str, &[&str]); 17] = [
     ("Rise", &["Off", "Slow", "Normal", "Fast"]),
     ("Sound", &["Ting", "Bell", "Pling", "Orb", "Off"]),
     ("Volume", &["Low", "Medium", "High"]),
-    ("Follow you", &["On", "Off"]),
+    ("Floating style", &["View", "Player", "World"]),
+    ("Follow speed", &["Slow", "Medium", "Fast"]),
 ];
 
 /// The settings menu: its groups and which settings each holds, in order.
 const MENU: [(&str, &[usize]); 4] = [
     ("DISPLAY", &[3, 4, 5, 10, 6, 7]),
-    ("FLOATING", &[9, 16, 12, 13, 8]),
+    ("FLOATING", &[9, 16, 17, 12, 13, 8]),
     ("NOTE", &[0, 1]),
     ("CHAT AND SOUND", &[2, 11, 14, 15]),
 ];
@@ -74,7 +75,7 @@ const SOUNDS: [(&str, f32, f32); 4] = [
     ("minecraft:entity.experience_orb.pickup", 1.0, 1.4),
 ];
 const VOLUMES: [f32; 3] = [0.8, 1.5, 2.5];
-const DEFAULTS: [u8; 17] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0, 2, 0];
+const DEFAULTS: [u8; 18] = [0, 1, 0, 12, 0, 3, 2, 1, 0, 0, 0, 0, 1, 2, 0, 2, 0, 1];
 /// A theme: two lines (name over text) or one, round or square corners, the border (0 none, 1 the
 /// viewer's colour), the fill (0 none), the name's colour (0 the viewer's colour) and the text's.
 struct Theme {
@@ -129,6 +130,10 @@ static HIST_KEY_HIT: AtomicBool = AtomicBool::new(false);
 static SECOND_NOTE: AtomicU8 = AtomicU8::new(0);
 const DISTANCE: [f64; 3] = [0.7, 1.0, 1.4];
 const RISE: [f64; 4] = [0.0, 0.06, 0.12, 0.2];
+/// How long the floating bubbles take to catch up with the player or the view (slow, medium, fast).
+const FOLLOW_TAU: [f64; 3] = [0.6, 0.35, 0.2];
+/// A bubble that follows the player stays put while they are less than this far from where it was.
+const LEASH: f64 = 3.0;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -144,11 +149,15 @@ struct Bubble {
     spot: Option<(glam::DVec3, glam::DVec3)>,
     /// The camera position when the spot was taken: with Follow on, the spot moves with the player.
     anchor: glam::DVec3,
+    /// How far the bubble has moved along with the player (Player mode).
+    off: glam::DVec3,
+    /// Where it hangs in the view: right, up and forward of the camera when it appeared (View mode).
+    local: glam::DVec3,
 }
 
 impl Bubble {
     fn new(name: String, text: String) -> Self {
-        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None, spot: None, anchor: glam::DVec3::ZERO }
+        Bubble { id: NEXT_ID.fetch_add(1, Ordering::Relaxed), name, text, at: Instant::now(), pop: None, spot: None, anchor: glam::DVec3::ZERO, off: glam::DVec3::ZERO, local: glam::DVec3::ZERO }
     }
 }
 
@@ -157,7 +166,12 @@ struct State {
     note_at: Option<Instant>,
     history: Vec<String>,
     loaded: bool,
-    settings: [u8; 17],
+    settings: [u8; 18],
+    /// The view the floating bubbles hang in, turning after the camera with a delay (yaw, pitch).
+    view: Option<(f64, f64)>,
+    last_frame: Option<Instant>,
+    last_eye: glam::DVec3,
+    still_since: Option<Instant>,
     blocked: Vec<String>,
     pending: VecDeque<Bubble>,
     shown: Vec<Bubble>,
@@ -184,6 +198,10 @@ impl Default for State {
             history: Vec::new(),
             loaded: false,
             settings: DEFAULTS,
+            view: None,
+            last_frame: None,
+            last_eye: glam::DVec3::ZERO,
+            still_since: None,
             blocked: Vec::new(),
             pending: VecDeque::new(),
             shown: Vec::new(),
@@ -242,7 +260,7 @@ fn load(game: &Game<'_>) {
     });
 }
 
-fn save_settings(game: &Game<'_>, settings: &[u8; 17]) {
+fn save_settings(game: &Game<'_>, settings: &[u8; 18]) {
     let text: Vec<String> = settings.iter().map(|n| n.to_string()).collect();
     write_file(data_file(game, "settings.txt"), &text.join(","));
 }
@@ -689,9 +707,11 @@ fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32, f64, f64)> {
     };
     // A zoom narrows the view and would push a bubble off the screen: while one is on, the bubbles
     // keep the field of view the player had just before it, so they stay where they were.
+    // A zoom mod is found by the field of view dropping far below the usual one, whatever the mod.
     let fov = FOV_BASE.with(|base| {
-        if game.native_zoom_now().is_some() && base.get() >= 1.0 {
-            base.get()
+        let usual = base.get();
+        if usual >= 1.0 && (game.native_zoom_now().is_some() || fov < usual * 0.75) {
+            usual
         } else {
             base.set(fov);
             fov
@@ -742,6 +762,51 @@ fn rnd(id: u64, salt: u64) -> f64 {
     (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
+/// The camera's right, up and forward vectors for a yaw and pitch in degrees.
+fn view_basis(yaw: f64, pitch: f64) -> (glam::DVec3, glam::DVec3, glam::DVec3) {
+    let (yr, pr) = (yaw.to_radians(), pitch.to_radians());
+    let f = glam::DVec3::new(-yr.sin() * pr.cos(), -pr.sin(), yr.cos() * pr.cos());
+    let r = f.cross(glam::DVec3::Y).normalize_or_zero();
+    (r, r.cross(f), f)
+}
+
+/// Once a frame: the view the floating bubbles hang in turns after the camera with a delay, and a
+/// bubble that follows the player stays put while they are near, glides along when they go further
+/// and catches up once they have stood still for a moment.
+fn update_follow(game: &Game<'_>, s: &mut State) {
+    let Some((eye, _, _, yaw, pitch)) = camera_pos(game) else { return };
+    let now = Instant::now();
+    let dt = s.last_frame.map_or(0.0, |t| now.duration_since(t).as_secs_f64()).min(0.1);
+    s.last_frame = Some(now);
+    let tau = FOLLOW_TAU[usize::from(s.settings[17])];
+    let k = 1.0 - (-dt / tau).exp();
+    let (vy, vp) = s.view.unwrap_or((yaw, pitch));
+    let mut dy = (yaw - vy) % 360.0;
+    if dy > 180.0 {
+        dy -= 360.0;
+    } else if dy < -180.0 {
+        dy += 360.0;
+    }
+    s.view = Some((vy + dy * k, vp + (pitch - vp) * k));
+    if eye.distance(s.last_eye) > 0.02 {
+        s.still_since = None;
+    } else if s.still_since.is_none() {
+        s.still_since = Some(now);
+    }
+    s.last_eye = eye;
+    let settled = s.still_since.is_some_and(|t| now.duration_since(t).as_secs_f64() > 0.6);
+    for b in &mut s.shown {
+        let target = eye - b.anchor;
+        let delta = target - b.off;
+        let d = delta.length();
+        if settled {
+            b.off += delta * k;
+        } else if d > LEASH {
+            b.off += delta / d * (d - LEASH) * k;
+        }
+    }
+}
+
 /// Gives each floating bubble that has none yet its own spot: on an arc around the player, to the
 /// left or right of where they look (the middle is left clear), 2.4 to 5.6 blocks away, at its own
 /// height, and not on top of another one. The panel faces the player as it was when it appeared.
@@ -766,6 +831,7 @@ fn assign_spots(game: &Game<'_>, s: &mut State) {
             let up = 0.2 + rnd(b.id, salt * 4 + 2) * 1.3;
             let point = eye + (fwd * a.cos() + right * a.sin()) * r + glam::DVec3::Y * up;
             best = point;
+            b.local = glam::DVec3::new(a.sin() * r, up - 0.6, a.cos() * r);
             if taken.iter().all(|o| ((o.x - point.x).powi(2) + (o.z - point.z).powi(2)).sqrt() > 1.5 || (o.y - point.y).abs() > 0.75) {
                 break;
             }
@@ -1006,7 +1072,7 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                     let icon = if t.icon { 10.0 } else { 0.0 };
                     let label = if t.single { game.native_text_width(&format!("{name}: ")) + icon } else { 0.0 };
                     let rest = if t.single { icon } else { 0.0 };
-                    let text = wrap(game, &b.text, (max - 10.0 - label).max(30.0), (max - 10.0 - rest).max(30.0), 3).join("\n");
+                    let text = wrap(game, &b.text, (max - 10.0 - label).max(30.0), (max - 10.0 - rest).max(30.0), 6).join("\n");
                     let size = bubble_size(game, theme, &name, &text);
                     let age = b.at.elapsed().as_secs_f32();
                     let life = if s.pending.is_empty() { shown_for } else { shown_for.min(4.0) };
@@ -1016,16 +1082,26 @@ pub(super) fn draw(game: &Game<'_>, batch: &mut horizon_client::hud::HudBatch) {
                 })
                 .collect();
             if floating {
+                update_follow(game, s);
                 let rise = RISE[usize::from(s.settings[13])];
-                // With Follow on, a bubble keeps its place around the player as they walk.
-                let shift = if s.settings[16] == 0 { camera_pos(game).map(|c| c.0) } else { None };
+                let mode = s.settings[16];
+                let Some((cam, _, _, _, _)) = camera_pos(game) else { return };
                 let spots: Vec<(glam::DVec3, glam::DVec3)> = s
                     .shown
                     .iter()
                     .filter_map(|b| {
-                        b.spot.map(|(point, toward)| {
-                            let moved = shift.map_or(glam::DVec3::ZERO, |now| now - b.anchor);
-                            (point + moved + glam::DVec3::Y * rise * f64::from(b.at.elapsed().as_secs_f32()), toward)
+                        let (point, toward) = b.spot?;
+                        let t = f64::from(b.at.elapsed().as_secs_f32());
+                        let bob = glam::DVec3::Y * (rise * t + 0.05 * (t * 1.4 + (b.id % 13) as f64).sin());
+                        Some(match (mode, s.view) {
+                            (0, Some((yaw, pitch))) => {
+                                let (r, u, f) = view_basis(yaw, pitch);
+                                let at = cam + r * b.local.x + u * b.local.y + f * b.local.z + bob;
+                                let to = glam::DVec3::new(cam.x - at.x, 0.0, cam.z - at.z).normalize_or_zero();
+                                (at, to)
+                            }
+                            (1, _) => (point + b.off + bob, toward),
+                            _ => (point + bob, toward),
                         })
                     })
                     .collect();

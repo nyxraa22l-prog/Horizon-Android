@@ -67,6 +67,8 @@ struct State {
 #[derive(Clone, Debug)]
 struct HandEditor {
     selected_hand: usize,
+    /// Both hands at once: every change is also made, mirrored, on the other hand.
+    both: bool,
     selected_target: String,
     selected_scope: String,
     selected_selector: String,
@@ -82,6 +84,7 @@ impl Default for HandEditor {
     fn default() -> Self {
         Self {
             selected_hand: 0,
+            both: false,
             selected_target: "item".into(),
             selected_scope: "item".into(),
             selected_selector: String::new(),
@@ -101,6 +104,7 @@ impl HandEditor {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { return Self::default() };
         Self {
             selected_hand: value.get("selected_hand").and_then(|v| v.as_u64()).unwrap_or(0).min(1) as usize,
+            both: value.get("both").and_then(|v| v.as_bool()).unwrap_or(false),
             selected_target: value.get("selected_target").and_then(|v| v.as_str()).filter(|v| matches!(*v, "item" | "arm" | "line")).unwrap_or("item").to_owned(),
             selected_scope: value.get("selected_scope").and_then(|v| v.as_str()).filter(|v| matches!(*v, "item" | "tag" | "group" | "all")).unwrap_or("item").to_owned(),
             selected_selector: value.get("selected_selector").and_then(|v| v.as_str()).unwrap_or_default().to_owned(),
@@ -130,6 +134,7 @@ impl HandEditor {
     fn save(&self, game: &Game<'_>) {
         let value = serde_json::json!({
             "selected_hand": self.selected_hand,
+            "both": self.both,
             "selected_target": self.selected_target,
             "selected_scope": self.selected_scope,
             "selected_selector": self.selected_selector,
@@ -191,6 +196,15 @@ fn custom_group_names(state: &State) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+fn hand_label(editor: &HandEditor) -> &'static str {
+    if editor.both {
+        "Both"
+    } else if editor.selected_hand == 0 {
+        "Main"
+    } else {
+        "Off"
+    }
 }
 fn selector_choices(game: &Game<'_>, state: &State, item: &str) -> Vec<String> {
     match state.editor.selected_scope.as_str() {
@@ -753,7 +767,7 @@ pub(super) fn settings(game: &Game<'_>, buttons: &mut Vec<String>) {
         let selector = if scope == "item" { item.as_str() } else { state.editor.selected_selector.as_str() };
         let tab = state.editor_tab.min(3);
         let mut shown: Vec<(String, usize)> = Vec::new();
-        shown.push((format!("Hand: {}", if hand == 0 { "Main" } else { "Off" }), 3));
+        shown.push((format!("Hand: {}", hand_label(&state.editor)), 3));
         shown.push((format!("Part: {}", match target.as_str() { "arm" => "Arm", "line" => "Line", _ => "Item" }), 4));
         shown.push((format!("Tab: {}", ["Position", "Rotation", "Size", "Advanced"][tab as usize]), 1000));
         let step = NUDGE_STEPS[state.editor_step.min(2) as usize];
@@ -862,6 +876,22 @@ pub(super) fn settings_sliders(
     });
 }
 
+/// In Both mode: the same change on the other hand, mirrored like "Copy to other".
+fn mirror_edit(game: &Game<'_>, state: &mut State, hand: usize, target: &str, scope: &str, key: &str, next: f32) {
+    if !state.editor.both || target == "line" {
+        return;
+    }
+    let other = 1 - hand;
+    let item = held_item_id(game, other);
+    let left = editor_left(game, other);
+    let selector = if scope == "item" { item.clone() } else { state.editor.selected_selector.clone() };
+    let sign = if matches!(key, "offX" | "rotY" | "rotZ" | "pivotX") { -1.0 } else { 1.0 };
+    let values = state.editor.transform_mut(&item, left, target, scope, &selector);
+    if let Some(object) = values.as_object_mut() {
+        object.insert(key.into(), serde_json::json!(next * sign));
+    }
+}
+
 /// A tap on a field's + or -: move that value one step (the page has no sliders to drag).
 fn nudge(game: &Game<'_>, index: usize, up: bool) {
     STATE.with(|cell| {
@@ -893,6 +923,7 @@ fn nudge(game: &Game<'_>, index: usize, up: bool) {
             state.editor.remember();
             let values = state.editor.transform_mut(&item, left, &target, &scope, &selector);
             values.as_object_mut().expect("editor transform is an object").insert(field.key.into(), serde_json::json!(next));
+            mirror_edit(game, &mut state, hand, &target, &scope, field.key, next);
             state.editor.save(game);
         }
     });
@@ -959,7 +990,24 @@ fn editor_code(game: &Game<'_>, button: usize) {
                 state.editor.selected_selector = choices.first().cloned().unwrap_or_default();
             }
             match button {
-                3 => { state.editor.selected_hand = 1-state.editor.selected_hand; }
+                3 => {
+                    // Main, then Off, then Both.
+                    if state.editor.both {
+                        state.editor.both = false;
+                        state.editor.selected_hand = 0;
+                    } else if state.editor.selected_hand == 0 {
+                        state.editor.selected_hand = 1;
+                    } else {
+                        state.editor.both = true;
+                        state.editor.selected_hand = 0;
+                    }
+                }
+                1003 => {
+                    if state.editor.selected_target != "line" {
+                        state.editor.selected_scope = if state.editor.selected_scope == "all" { "item".into() } else { "all".into() };
+                        state.editor.selected_selector = if state.editor.selected_scope == "all" { "*".into() } else { item.clone() };
+                    }
+                }
                 4 => {
                     state.editor.remember();
                     let next = match state.editor.selected_target.as_str() {
@@ -1214,6 +1262,7 @@ pub(super) fn slider(game: &Game<'_>, slider: usize, normalized: f32, finished: 
             }
             let values = state.editor.transform_mut(&item, left, &target, &scope, &selector);
             values.as_object_mut().expect("editor transform is an object").insert(field.key.into(), serde_json::json!(next));
+            mirror_edit(game, &mut state, hand, &target, &scope, field.key, next);
             state.editor.save(game);
         }
         if finished {
@@ -1897,7 +1946,7 @@ fn edit_hit(rect: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= rect[0] && p[0] <= rect[0] + rect[2] && p[1] >= rect[1] && p[1] <= rect[1] + rect[3]
 }
 
-fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, fields: &[(usize, &str, String)]) -> Vec<EditItem> {
+fn edit_items(w: f32, h: f32, tab: u8, hand: &str, scope_all: bool, part: &str, step: f32, fields: &[(usize, &str, String)]) -> Vec<EditItem> {
     let mut items = Vec::new();
     let tab_w = 60.0;
     let gap = 3.0;
@@ -1920,7 +1969,8 @@ fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, field
     let rx = (w - 96.0).max(0.0);
     let tools = [
         (format!("Step x{step}"), 1001usize),
-        (format!("Hand: {}", if hand == 0 { "Main" } else { "Off" }), 3),
+        (format!("Hand: {hand}"), 3),
+        (format!("Applies: {}", if scope_all { "All" } else { "Item" }), 1003),
         (format!("Part: {part}"), 4),
         ("Undo".to_owned(), 33),
         ("Redo".to_owned(), 34),
@@ -1928,7 +1978,7 @@ fn edit_items(w: f32, h: f32, tab: u8, hand: usize, part: &str, step: f32, field
         ("Copy to other".to_owned(), 28),
     ];
     for (n, (label, code)) in tools.into_iter().enumerate() {
-        items.push(EditItem { rect: [rx, 28.0 + n as f32 * 23.0, 90.0, 20.0], act: Some(EditAct::Code(code)), label, value: None, on: false });
+        items.push(EditItem { rect: [rx, 28.0 + n as f32 * 22.0, 90.0, 19.0], act: Some(EditAct::Code(code)), label, value: None, on: false });
     }
     if fields.is_empty() && tab == 1 && part == "Arm" {
         items.push(EditItem { rect: [6.0, 36.0, 190.0, 32.0], act: None, label: "Arm has no rotation. Set Part: Item.".into(), value: None, on: false });
@@ -1963,7 +2013,7 @@ fn edit_view(game: &Game<'_>, state: &State, w: f32, h: f32) -> Vec<EditItem> {
         "line" => "Line",
         _ => "Item",
     };
-    edit_items(w, h, tab, hand, part, NUDGE_STEPS[usize::from(state.editor_step.min(2))], &fields)
+    edit_items(w, h, tab, hand_label(&state.editor), scope == "all", part, NUDGE_STEPS[usize::from(state.editor_step.min(2))], &fields)
 }
 
 /// Closes the hand editor when it is open (another mod's panel took the screen).

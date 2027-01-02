@@ -407,6 +407,7 @@ pub(super) enum Action {
     ToggleLauncherAnimations,
     ToggleGameAnimations,
     CloseDiagnosticsSummary,
+    CloseWhatsNew,
     OpenReportsFolder,
     // Experimental settings actions
     ToggleSuperPerf,
@@ -2847,6 +2848,9 @@ impl Launcher {
         if self.diagnostics_modal_open {
             self.draw_diagnostics_summary_modal(&mut ui, w, h);
         }
+        if self.whats_new_open && !self.catalog.update_ui_open {
+            self.draw_whats_new_modal(&mut ui, w, h);
+        }
         self.draw_update_fullscreen_ui(&mut ui, w, h);
         if self.exit_confirmation {
             self.targets.clear();
@@ -5001,6 +5005,57 @@ impl Launcher {
             [mx + 142.0, my + mh - 54.0, mw - 160.0, 44.0],
             &install_label,
             Action::InstallModalProject,
+            true,
+        );
+    }
+
+    /// Remembers this version, so the note is not shown again.
+    pub(super) fn close_whats_new(&mut self) {
+        self.whats_new_open = false;
+        let _ = std::fs::write(self.home.join("whatsnew-seen.txt"), crate::updater::CURRENT_VERSION);
+    }
+
+    fn draw_whats_new_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        self.targets.clear();
+        self.list_targets.clear();
+        self.list_view = None;
+        let modal_t = self.anim.modal_anim.clamp(0.25, 1.0);
+        ui.rounded(0.0, 0.0, w, h, 0.0, horizon_client::hud::rgba(4, 6, 14, (198.0 * modal_t) as u8));
+        let mw = (w - 28.0).clamp(320.0, 520.0);
+        let mh = (h - 24.0).clamp(248.0, 380.0);
+        let mx = (w - mw) * 0.5;
+        let my = (h - mh) * 0.5 + (1.0 - modal_t) * 10.0;
+        ui.rounded(mx, my, mw, mh, 10.0, my3_surface());
+        ui.stroke_rounded(mx, my, mw, mh, 10.0, 2.0, my3_accent());
+        ui.text(
+            Face::SemiBold,
+            17.5,
+            mx + 18.0,
+            my + 14.0,
+            my3_text(),
+            &format!("LumiNyx v{}", crate::updater::CURRENT_VERSION),
+        );
+        ui.text(Face::Regular, 12.0, mx + 18.0, my + 36.0, my3_muted(), &loc("What's new", "Yang baru"));
+        ui.fill(mx + 16.0, my + 58.0, mw - 32.0, 2.0, my3_border());
+        let text = loc(WHATS_NEW_EN, WHATS_NEW_ID);
+        let top = my + 68.0;
+        let bottom = my + mh - 66.0;
+        let mut y = top;
+        ui.set_clip(Some([mx + 18.0, top, mw - 36.0, (bottom - top).max(1.0)]));
+        for line in text.lines() {
+            if y + 20.0 > bottom {
+                break;
+            }
+            ui.text_clipped(Face::Regular, 12.5, mx + 20.0, y, mw - 40.0, my3_text(), line);
+            y += 20.0;
+        }
+        ui.set_clip(None);
+        button(
+            ui,
+            &mut self.targets,
+            [mx + 18.0, my + mh - 56.0, mw - 36.0, 44.0],
+            &loc("OK", "Mengerti"),
+            Action::CloseWhatsNew,
             true,
         );
     }
@@ -8404,6 +8459,9 @@ impl Launcher {
             Some(Action::CloseDiagnosticsSummary) => {
                 self.diagnostics_modal_open = false;
             }
+            Some(Action::CloseWhatsNew) => {
+                self.close_whats_new();
+            }
             Some(Action::OpenReportsFolder) => {
                 self.diagnostics_modal_open = false;
                 self.catalog.status = if crate::platform::open_documents("reports") {
@@ -9711,6 +9769,9 @@ fn mix_color(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// English or Indonesian text for strings that are built at run time.
+const WHATS_NEW_EN: &str = "New: Live Board floating comments follow your view (View / Player / World)\nNew: comments up to 6 lines, history on B\nNew: built-in LumiNyx shader\nNew: Punchy edits both hands and all items at once\nFaster: performance update (lighter HUD, chests and block entities only near you)\nFixed: Litematica folder appears right away, zoom no longer pushes comments away";
+const WHATS_NEW_ID: &str = "Baru: komentar melayang Live Board ikut pandangan (View / Player / World)\nBaru: komentar sampai 6 baris, riwayat di tombol B\nBaru: shader bawaan LumiNyx\nBaru: Punchy bisa edit dua tangan dan semua item sekaligus\nLebih cepat: update performa (HUD lebih ringan, chest dan block entity hanya yang dekat)\nPerbaikan: folder Litematica langsung ada, zoom tidak bikin komentar menjauh";
+
 fn loc(en: &str, id: &str) -> String {
     let text = if horizon_client::ui_theme::i18n::indonesian() {
         id
