@@ -8,7 +8,7 @@ on:
       version:
         description: Release number, like 1.1.0 (the app and build.gradle must already say it)
         required: true
-        default: '1.1.2'
+        default: '1.1.3'
 
 permissions:
   contents: write
@@ -180,9 +180,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 tools/release_notes.py "$VERSION" > "$RUNNER_TEMP/release_notes.md"
           gh release create "v$VERSION" dist/* --draft --target "$GITHUB_SHA" \
             --title "LumiNyx Launcher v$VERSION" \
-            --notes "LumiNyx Launcher v$VERSION. Based on Horizon Android by GoyDevv (MIT). Install the APK, then open the launcher."
+            --notes-file "$RUNNER_TEMP/release_notes.md"
       - name: Remove signing key
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore

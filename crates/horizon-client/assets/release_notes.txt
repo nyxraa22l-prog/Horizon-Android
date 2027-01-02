@@ -1,0 +1,19 @@
+# Riwayat versi LumiNyx. Satu blok per versi, yang terbaru di atas.
+# Baris: "# versi | tanggal", lalu "jenis | teks Indonesia | English text" (jenis: new, fast, fix).
+# Isi release GitHub dan layar "Daftar update" di aplikasi dibuat dari file ini.
+# 1.1.3 | 2027-01-02
+new | Tampilan update baru, plus tombol Daftar update untuk melihat isi tiap versi | New update screen, plus an Update list button to read what each version changed
+new | Catatan rilis ditulis sekali dan dipakai di release GitHub dan di aplikasi | Release notes are written once and used on GitHub and in the app
+new | ADPF: game memberi tahu Android kebutuhan CPU-nya, ada tombol untuk mematikan | ADPF: the game tells Android what CPU it needs, with a switch to turn it off
+fix | Live Board melayang tidak lagi menjauh saat zoom | Floating Live Board no longer drifts away when you zoom
+fix | Folder Litematica dibuat launcher saat game dijalankan | The Litematica folder is made by the launcher when the game starts
+# 1.1.2 | 2027-01-02
+new | Live Board melayang dan ikut pandangan (View / Player / World) | Live Board floats and follows your view (View / Player / World)
+new | Komentar sampai 6 baris, hancurkan hanya dengan crosshair, riwayat di tombol B | Comments up to 6 lines, break them only with the crosshair, history on B
+new | Shader bawaan LumiNyx | Built-in LumiNyx shader
+new | Punchy bisa edit dua tangan (Main / Off / Both) dan semua item (Applies: All) | Punchy edits both hands (Main / Off / Both) and all items (Applies: All)
+fix | Punchy: kalau item pernah diedit sendiri, tekan Reset tab dulu supaya All berlaku | Punchy: if an item was edited on its own before, press Reset tab first so All works
+fast | Update performa: HUD lebih ringan, chest dan block entity hanya yang dekat | Performance update: lighter HUD, chests and block entities only near you
+fix | Folder Litematica langsung ada | The Litematica folder appears right away
+# 1.1.1 | 2026-12-31
+fix | Perbaikan dan penyempurnaan dari 1.1.0 | Fixes and polish from 1.1.0

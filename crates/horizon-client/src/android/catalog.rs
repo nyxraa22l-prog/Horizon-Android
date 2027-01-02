@@ -896,6 +896,11 @@ impl Catalog {
         self.bundled_enabled = on.enabled.difference(&on.disabled).cloned().collect();
         let settings = horizon_client::settings::Settings::load(&game.join("options.txt"));
         ensure_bundled_shader(&game);
+        // The Litematica folder is there before a world is entered, so schematics can be put in it first.
+        let schematics = game.join("config").join("litematica");
+        if !std::fs::symlink_metadata(&schematics).is_ok_and(|m| m.file_type().is_symlink()) {
+            let _ = std::fs::create_dir_all(&schematics);
+        }
         self.local.clear();
         for kind in horizon_client::content_files::Kind::ALL {
             let dir = game.join(kind.folder());

@@ -9,7 +9,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub const CURRENT_VERSION: &str = "1.1.2";
+pub const CURRENT_VERSION: &str = "1.1.3";
 pub const REPO: &str = "nyxraa22l-prog/LumiNyx-Launcher";
 /// Off until LumiNyx Launcher publishes its own releases.
 const UPDATE_CHECK_ENABLED: bool = true;

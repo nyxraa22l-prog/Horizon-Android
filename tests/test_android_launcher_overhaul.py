@@ -865,9 +865,9 @@ class LauncherOverhaulTests(unittest.TestCase):
         # 6. Legacy real_java_to_hnmod_compiler.py is removed and v1.1.0 release markers are present
         self.assertFalse((ROOT / "packaging/android/real_java_to_hnmod_compiler.py").exists())
         build_gradle = _read_repo_file("packaging/android/build.gradle")
-        self.assertIn("getOrElse('1.1.2')", build_gradle)
+        self.assertIn("getOrElse('1.1.3')", build_gradle)
         updater_rs = _read_repo_file("crates/horizon-client/src/android/updater.rs")
-        self.assertIn('CURRENT_VERSION: &str = "1.1.2"', updater_rs)
+        self.assertIn('CURRENT_VERSION: &str = "1.1.3"', updater_rs)
         ui_theme_rs = _read_repo_file("crates/horizon-client/src/ui_theme.rs")
         self.assertIn("GEIST_MEDIUM", ui_theme_rs)
         self.assertIn("release_launcher_caches", ui_theme_rs)

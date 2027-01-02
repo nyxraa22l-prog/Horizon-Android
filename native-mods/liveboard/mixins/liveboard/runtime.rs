@@ -220,8 +220,6 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     /// The world camera and field of view of the last frame, from the FOV hook.
     static CAMERA: Cell<Option<([f64; 3], f32, f32)>> = Cell::new(None);
-    /// The field of view just before a zoom began (see `camera_pos`).
-    static FOV_BASE: Cell<f32> = Cell::new(0.0);
     /// When the game last asked for the bubbles drawn in the world (if never, the screen draws them).
     static WORLD_SEEN: Cell<Option<Instant>> = Cell::new(None);
 }
@@ -712,27 +710,23 @@ fn camera_pos(game: &Game<'_>) -> Option<(glam::DVec3, f32, f32, f64, f64)> {
         Some((cam, fov, partial)) => (glam::DVec3::from_array(cam), fov, partial),
         None => (glam::DVec3::new(p.x, p.y + 1.62, p.z), 70.0, 1.0),
     };
-    // A zoom narrows the view and would push a bubble off the screen: while one is on, the bubbles
-    // keep the field of view the player had just before it, so they stay where they were.
-    // A zoom mod is found by the field of view dropping far below the usual one, whatever the mod.
-    let fov = FOV_BASE.with(|base| {
-        let usual = base.get();
-        if usual >= 1.0 && (game.native_zoom_now().is_some() || fov < usual * 0.75) {
-            usual
-        } else {
-            base.set(fov);
-            fov
-        }
-    });
     // This frame's own camera, set before the HUD is drawn (the FOV hook comes a frame later).
     Some(match game.mods_view {
-        Some((c, yaw, pitch, partial)) => (glam::DVec3::from_array(c), fov, partial, f64::from(yaw), f64::from(pitch)),
+        Some((c, yaw, pitch, partial)) => {
+            // The field of view the game really draws with this frame, zoom included, so a
+            // bubble stays on its spot in the world when the view zooms.
+            let real = game.fov_degrees(partial, c);
+            let fov = if real.is_finite() && real > 1.0 { real } else { fov };
+            (glam::DVec3::from_array(c), fov, partial, f64::from(yaw), f64::from(pitch))
+        }
         None => {
             let (mut yaw, mut pitch) = (f64::from(game.yaw), f64::from(game.pitch));
             if matches!(game.camera_type, crate::game::perspective::CameraType::ThirdPersonFront) {
                 yaw += 180.0;
                 pitch = -pitch;
             }
+            let real = game.fov_degrees(partial, cam.to_array());
+            let fov = if real.is_finite() && real > 1.0 { real } else { fov };
             (cam, fov, partial, yaw, pitch)
         }
     })

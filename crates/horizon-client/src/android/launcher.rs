@@ -81,6 +81,10 @@ pub(super) struct Launcher {
     pub(super) diagnostics_modal_open: bool,
     /// The "what's new" note: shown once after an update, then the version is remembered.
     pub(super) whats_new_open: bool,
+    /// The update list, opened from the update screen.
+    pub(super) notes_open: bool,
+    /// Which version of the update list is showing (0 is the newest).
+    pub(super) notes_sel: usize,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
 }
@@ -291,6 +295,8 @@ impl Launcher {
             launch_pending_tick: false,
             diagnostics_modal_open: false,
             whats_new_open,
+            notes_open: false,
+            notes_sel: 0,
             focus: None,
             diagnostic_export: None,
         }
@@ -481,7 +487,7 @@ impl Launcher {
             self.anim.intro_done = true;
             return;
         }
-        if self.whats_new_open {
+        if self.whats_new_open || self.notes_open {
             self.close_whats_new();
         } else if self.diagnostics_modal_open {
             self.diagnostics_modal_open = false;

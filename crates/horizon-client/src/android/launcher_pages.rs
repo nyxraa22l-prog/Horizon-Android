@@ -511,6 +511,8 @@ pub(super) enum Action {
     FmCloseModal,
     OpenUpdateScreen,
     CloseUpdateScreen,
+    OpenNotes,
+    NotesVersion(usize),
     TriggerUpdateInstall,
     CheckForUpdates,
 }
@@ -2848,10 +2850,10 @@ impl Launcher {
         if self.diagnostics_modal_open {
             self.draw_diagnostics_summary_modal(&mut ui, w, h);
         }
-        if self.whats_new_open && !self.catalog.update_ui_open {
-            self.draw_whats_new_modal(&mut ui, w, h);
-        }
         self.draw_update_fullscreen_ui(&mut ui, w, h);
+        if self.notes_open || (self.whats_new_open && !self.catalog.update_ui_open) {
+            self.draw_notes_modal(&mut ui, w, h);
+        }
         if self.exit_confirmation {
             self.targets.clear();
             self.list_targets.clear();
@@ -4473,7 +4475,7 @@ impl Launcher {
             title_x,
             head_y + 1.0,
             my3_text(),
-            "LumiNyx Launcher Update",
+            &loc("Update available", "Update tersedia"),
         );
         let badge_text = format!("v{}  →  v{}", crate::updater::CURRENT_VERSION, info.version);
         let badge_w = ui.measure(Face::SemiBold, 11.8, &badge_text) + 18.0;
@@ -4510,46 +4512,14 @@ impl Launcher {
             mx + 32.0,
             box_y + 12.0,
             my3_accent(),
-            "What's New in this release:",
+            &loc("What's new", "Apa yang baru"),
         );
 
-        let empty_note = loc("Details coming soon.", "Isi pembaruan segera hadir.");
-        let mut lines: Vec<&str> = info.changelog.lines().collect();
-        if info.changelog.trim().is_empty() {
-            lines = vec![empty_note.as_str()];
+        let mut rows = crate::release_notes::parse_body(&info.changelog);
+        if rows.is_empty() {
+            rows.push((None, loc("Details coming soon.", "Isi pembaruan segera hadir.")));
         }
-        let line_h = 20.0;
-        let text_top = box_y + 36.0;
-        let text_bottom = box_y + box_h - 10.0;
-        let mut cur_ty = text_top;
-        ui.set_clip(Some([
-            mx + 28.0,
-            text_top,
-            box_w - 16.0,
-            (text_bottom - text_top).max(1.0),
-        ]));
-        for line in lines {
-            if cur_ty + line_h > text_bottom {
-                break;
-            }
-            let is_header = line.starts_with('#');
-            let is_bullet = line.starts_with('-') || line.starts_with('*');
-            let (draw_text, face, size, col) = if is_header {
-                (
-                    line.trim_start_matches('#').trim(),
-                    Face::SemiBold,
-                    13.5,
-                    my3_text(),
-                )
-            } else if is_bullet {
-                (line, Face::Regular, 12.5, my3_text())
-            } else {
-                (line, Face::Regular, 12.0, my3_muted())
-            };
-            ui.text_clipped(face, size, mx + 32.0, cur_ty, box_w - 24.0, col, draw_text);
-            cur_ty += line_h;
-        }
-        ui.set_clip(None);
+        draw_note_rows(ui, mx + 32.0, box_y + 36.0, box_w - 24.0, box_y + box_h - 10.0, &rows);
 
         // Progress or Status Bar when downloading / installing (emerald/diamond 2px framed bar)
         let status_y = my + mh - 80.0;
@@ -4639,24 +4609,24 @@ impl Launcher {
             ),
         );
 
-        // Bottom CTA Buttons (>=44dp)
+        // Bottom buttons (>= 44dp): later, the update list, and the download page.
         let btn_y = my + mh - 56.0;
         let btn_h = 44.0;
-        let dismiss_w = 112.0;
-        let update_btn_w = 196.0;
-
+        let room = mw - 40.0 - 16.0;
+        let unit = room / 3.6;
+        button(ui, &mut self.targets, [mx + 20.0, btn_y, unit, btn_h], &loc("Later", "Nanti"), Action::CloseUpdateScreen, false);
         button(
             ui,
             &mut self.targets,
-            [mx + 20.0, btn_y, dismiss_w, btn_h],
-            &loc("Later", "Nanti"),
-            Action::CloseUpdateScreen,
+            [mx + 28.0 + unit, btn_y, unit * 1.3, btn_h],
+            &loc("Update list", "Daftar update"),
+            Action::OpenNotes,
             false,
         );
         button(
             ui,
             &mut self.targets,
-            [mx + mw - 20.0 - update_btn_w, btn_y, update_btn_w, btn_h],
+            [mx + 36.0 + unit * 2.3, btn_y, unit * 1.3, btn_h],
             &loc("Download on web", "Unduh di web"),
             Action::TriggerUpdateInstall,
             true,
@@ -5012,52 +4982,53 @@ impl Launcher {
     /// Remembers this version, so the note is not shown again.
     pub(super) fn close_whats_new(&mut self) {
         self.whats_new_open = false;
+        self.notes_open = false;
         let _ = std::fs::write(self.home.join("whatsnew-seen.txt"), crate::updater::CURRENT_VERSION);
     }
 
-    fn draw_whats_new_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
+    /// The update list: a chip for each version, and what that version changed.
+    fn draw_notes_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
         self.targets.clear();
         self.list_targets.clear();
         self.list_view = None;
+        let releases = crate::release_notes::releases();
+        let sel = self.notes_sel.min(releases.len().saturating_sub(1));
         let modal_t = self.anim.modal_anim.clamp(0.25, 1.0);
-        ui.rounded(0.0, 0.0, w, h, 0.0, horizon_client::hud::rgba(4, 6, 14, (198.0 * modal_t) as u8));
-        let mw = (w - 28.0).clamp(320.0, 520.0);
-        let mh = (h - 24.0).clamp(248.0, 380.0);
+        ui.rounded(0.0, 0.0, w, h, 0.0, horizon_client::hud::rgba(4, 6, 14, (210.0 * modal_t) as u8));
+        let mw = (w - 28.0).clamp(320.0, 560.0);
+        let mh = (h - 24.0).clamp(260.0, 440.0);
         let mx = (w - mw) * 0.5;
         let my = (h - mh) * 0.5 + (1.0 - modal_t) * 10.0;
         ui.rounded(mx, my, mw, mh, 10.0, my3_surface());
         ui.stroke_rounded(mx, my, mw, mh, 10.0, 2.0, my3_accent());
-        ui.text(
-            Face::SemiBold,
-            17.5,
-            mx + 18.0,
-            my + 14.0,
-            my3_text(),
-            &format!("LumiNyx v{}", crate::updater::CURRENT_VERSION),
-        );
-        ui.text(Face::Regular, 12.0, mx + 18.0, my + 36.0, my3_muted(), &loc("What's new", "Yang baru"));
-        ui.fill(mx + 16.0, my + 58.0, mw - 32.0, 2.0, my3_border());
-        let text = loc(WHATS_NEW_EN, WHATS_NEW_ID);
-        let top = my + 68.0;
-        let bottom = my + mh - 66.0;
-        let mut y = top;
-        ui.set_clip(Some([mx + 18.0, top, mw - 36.0, (bottom - top).max(1.0)]));
-        for line in text.lines() {
-            if y + 20.0 > bottom {
+        ui.text(Face::SemiBold, 17.5, mx + 18.0, my + 14.0, my3_text(), &loc("Update list", "Daftar update"));
+        let mut chip_x = mx + 18.0;
+        let chip_y = my + 46.0;
+        for (i, release) in releases.iter().enumerate().take(8) {
+            let label = format!("v{}", release.version);
+            let chip_w = ui.measure(Face::SemiBold, 12.0, &label) + 22.0;
+            if chip_x + chip_w > mx + mw - 18.0 {
                 break;
             }
-            ui.text_clipped(Face::Regular, 12.5, mx + 20.0, y, mw - 40.0, my3_text(), line);
-            y += 20.0;
+            let rect = [chip_x, chip_y, chip_w, 28.0];
+            if i == sel {
+                ui.rounded(rect[0], rect[1], rect[2], rect[3], 14.0, my3_accent());
+                ui.centered_fit(Face::SemiBold, 12.0, rect, my3_on_accent(), &label);
+            } else {
+                ui.rounded(rect[0], rect[1], rect[2], rect[3], 14.0, my3_card_bg());
+                ui.stroke_rounded(rect[0], rect[1], rect[2], rect[3], 14.0, 1.0, my3_border());
+                ui.centered_fit(Face::SemiBold, 12.0, rect, my3_muted(), &label);
+            }
+            self.targets.push((rect, Action::NotesVersion(i)));
+            chip_x += chip_w + 8.0;
         }
-        ui.set_clip(None);
-        button(
-            ui,
-            &mut self.targets,
-            [mx + 18.0, my + mh - 56.0, mw - 36.0, 44.0],
-            &loc("OK", "Mengerti"),
-            Action::CloseWhatsNew,
-            true,
-        );
+        if let Some(release) = releases.get(sel) {
+            ui.text(Face::Regular, 12.0, mx + 18.0, my + 86.0, my3_muted(), &format!("v{} · {}", release.version, release.date));
+            let rows: Vec<(Option<crate::release_notes::Kind>, String)> =
+                release.notes.iter().map(|n| (Some(n.kind), loc(n.en, n.id))).collect();
+            draw_note_rows(ui, mx + 18.0, my + 108.0, mw - 36.0, my + mh - 66.0, &rows);
+        }
+        button(ui, &mut self.targets, [mx + 18.0, my + mh - 56.0, mw - 36.0, 44.0], &loc("Close", "Tutup"), Action::CloseWhatsNew, true);
     }
 
     fn draw_diagnostics_summary_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
@@ -9010,6 +8981,13 @@ impl Launcher {
                 self.catalog.update_ui_open = true;
                 self.catalog.update_anim_time = 0.0;
             }
+            Some(Action::OpenNotes) => {
+                self.notes_open = true;
+                self.notes_sel = 0;
+            }
+            Some(Action::NotesVersion(index)) => {
+                self.notes_sel = index;
+            }
             Some(Action::CloseUpdateScreen) => {
                 self.catalog.update_ui_open = false;
                 crate::updater::dismiss();
@@ -9769,8 +9747,42 @@ fn mix_color(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// English or Indonesian text for strings that are built at run time.
-const WHATS_NEW_EN: &str = "New: Live Board comments float in the world and follow your view (View / Player / World)\nNew: comments up to 6 lines, break them only with the crosshair, history on B\nNew: built-in LumiNyx shader\nNew: Punchy edits both hands (Main / Off / Both) and all items (Applies: All)\nPunchy: if an item was edited on its own before, press Reset tab first so All works\nFaster: performance update (lighter HUD, chests and block entities only near you)\nFixed: Litematica folder appears right away";
-const WHATS_NEW_ID: &str = "Baru: komentar Live Board melayang di dunia dan ikut pandangan (View / Player / World)\nBaru: komentar sampai 6 baris, hancurkan hanya dengan crosshair, riwayat di tombol B\nBaru: shader bawaan LumiNyx\nBaru: Punchy bisa edit dua tangan (Main / Off / Both) dan semua item (Applies: All)\nPunchy: kalau item pernah diedit sendiri, tekan Reset tab dulu supaya All berlaku\nLebih cepat: update performa (HUD lebih ringan, chest dan block entity hanya yang dekat)\nPerbaikan: folder Litematica langsung ada";
+/// The colour and label of a change kind.
+fn note_tag(kind: crate::release_notes::Kind) -> (u32, String) {
+    let (en, id) = kind.label();
+    let color = match kind {
+        crate::release_notes::Kind::New => color::hex(0x5FD8A8, 255),
+        crate::release_notes::Kind::Fast => color::hex(0xF5C26B, 255),
+        crate::release_notes::Kind::Fix => color::hex(0xF2A08A, 255),
+    };
+    (color, loc(en, id))
+}
+
+/// Lines of changes: a coloured tag and the text, wrapped, until the room runs out.
+fn draw_note_rows(ui: &mut Ui, x: f32, top: f32, w: f32, bottom: f32, rows: &[(Option<crate::release_notes::Kind>, String)]) {
+    let tag_w = 78.0;
+    let text_x = x + tag_w + 10.0;
+    let text_w = (w - tag_w - 10.0).max(40.0);
+    let mut y = top;
+    ui.set_clip(Some([x, top, w, (bottom - top).max(1.0)]));
+    for (kind, text) in rows {
+        let lines = wrap_text_lines(ui, Face::Regular, 12.5, text, text_w);
+        let row_h = lines.len().max(1) as f32 * 17.0 + 8.0;
+        if y + row_h > bottom {
+            break;
+        }
+        if let Some(kind) = kind {
+            let (tint, label) = note_tag(*kind);
+            ui.rounded(x, y, tag_w, 18.0, 5.0, color::with_alpha(tint, 0.20));
+            ui.centered_fit(Face::SemiBold, 11.0, [x, y, tag_w, 18.0], tint, &label);
+        }
+        for (i, line) in lines.iter().enumerate() {
+            ui.text(Face::Regular, 12.5, text_x, y + 1.0 + i as f32 * 17.0, my3_text(), line);
+        }
+        y += row_h;
+    }
+    ui.set_clip(None);
+}
 
 fn loc(en: &str, id: &str) -> String {
     let text = if horizon_client::ui_theme::i18n::indonesian() {
